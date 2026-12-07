@@ -10,16 +10,16 @@
       {
         "source": "TCMSP",
         "entity": "herbs",
-        "matched": 72,
-        "total": 93,
-        "refreshed": 0
+        "matched": 77,
+        "total": 98,
+        "refreshed": 5
       },
       {
         "source": "TCMSP",
         "entity": "compounds",
-        "matched": 42,
-        "total": 47,
-        "refreshed": 0
+        "matched": 43,
+        "total": 48,
+        "refreshed": 1
       },
       {
         "source": "TCMSP",
@@ -33,7 +33,7 @@
       "name": "TCMSP",
       "endpoint": "https://old.tcmsp-e.com/tcmspsearch.php",
       "ok": true,
-      "checkedAt": "2026-11-21T03:11:12.655Z",
+      "checkedAt": "2026-12-07T13:33:03.437Z",
       "note": "https://www.tcmsp-e.com/tcmspsearch.php 在 2026-11-21 返回门户页，不再是旧检索表格。同步改读遗留站，并使用 tcmsp.php 页面上的公开表单 token。"
     }
   },
@@ -47,16 +47,16 @@
       {
         "source": "HERB",
         "entity": "herbs",
-        "matched": 92,
-        "total": 93,
-        "refreshed": 0
+        "matched": 97,
+        "total": 98,
+        "refreshed": 5
       },
       {
         "source": "HERB",
         "entity": "compounds",
-        "matched": 47,
-        "total": 47,
-        "refreshed": 0
+        "matched": 48,
+        "total": 48,
+        "refreshed": 1
       },
       {
         "source": "HERB",
@@ -70,7 +70,7 @@
       "name": "HERB",
       "endpoint": "http://herb.ac.cn/chedi/api/",
       "ok": true,
-      "checkedAt": "2026-11-21T03:11:12.655Z",
+      "checkedAt": "2026-12-07T13:33:03.437Z",
       "note": "公开前端 JSON 仍返回 Herb/Ingredient/Target 表格。匹配要求中文名、拼音或成分名精确相等，不再取第一行。"
     }
   },
@@ -133,16 +133,16 @@
       {
         "source": "ETCM",
         "entity": "herbs",
-        "matched": 87,
-        "total": 93,
-        "refreshed": 0
+        "matched": 92,
+        "total": 98,
+        "refreshed": 5
       }
     ],
     "check": {
       "name": "ETCM",
       "endpoint": "http://www.tcmip.cn:18124/home/homeEsSearch/",
       "ok": true,
-      "checkedAt": "2026-11-21T03:11:12.655Z",
+      "checkedAt": "2026-12-07T13:33:03.437Z",
       "note": "homeEsSearch 仍返回分组 options。只保留药材或方剂分组里的精确拼音命中，不再把中成药自动补全写进外部 ID。Search failed 会丢弃缓存并不覆盖已有 ID。"
     }
   },
@@ -156,16 +156,16 @@
       {
         "source": "SymMap",
         "entity": "herbs",
-        "matched": 84,
-        "total": 93,
-        "refreshed": 0
+        "matched": 89,
+        "total": 98,
+        "refreshed": 5
       },
       {
         "source": "SymMap",
         "entity": "compounds",
-        "matched": 47,
-        "total": 47,
-        "refreshed": 0
+        "matched": 48,
+        "total": 48,
+        "refreshed": 1
       },
       {
         "source": "SymMap",
@@ -179,7 +179,7 @@
       "name": "SymMap",
       "endpoint": "http://www.symmap.org/search/",
       "ok": true,
-      "checkedAt": "2026-11-21T03:11:12.655Z",
+      "checkedAt": "2026-12-07T13:33:03.437Z",
       "note": "表单检索仍返回 data/columns。药材优先用中文名；紧凑拼音常无结果，适配器会再试中文名和带空格拼音。"
     }
   }

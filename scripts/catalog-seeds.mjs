@@ -177,7 +177,12 @@ export const herbSeeds = [
   { name: "茯神", pinyin: "Fushen", nature: "平", flavors: ["甘", "淡"], meridians: ["心", "脾"], effects: ["宁心安神"], sources: ["经典方书"], notes: "传统为茯苓菌核抱松根的部分。药典多在茯苓项下，不单列同等专条。", references: [{ source: "《中药学》通说", item: "茯神", detail: "甘、淡，平。归心、脾经。宁心安神。" }] },
   { name: "龙眼肉", pinyin: "Longyanrou", nature: "温", flavors: ["甘"], meridians: ["心", "脾"], effects: ["补益心脾", "养血安神"], sources: ["HERB"], references: [yd("龙眼肉", "甘，温。归心、脾经。")] },
   { name: "芒硝", pinyin: "Mangxiao", nature: "寒", flavors: ["咸", "苦"], meridians: ["胃", "大肠"], effects: ["泻下通便", "润燥软坚", "清火消肿"], caution: "孕妇慎用。", sources: ["HERB"], references: [yd("芒硝", "咸、苦，寒。归胃、大肠经。孕妇慎用。")] },
-  { name: "水牛角", pinyin: "Shuiniujiao", nature: "寒", flavors: ["苦"], meridians: ["心", "肝"], effects: ["清热凉血", "解毒", "定惊"], sources: ["HERB"], notes: "清营汤等历史方中的犀角，现行用药以水牛角代替。目录不收录犀角。", references: [yd("水牛角", "苦，寒。归心、肝经。清热凉血，解毒，定惊。")] }
+  { name: "水牛角", pinyin: "Shuiniujiao", nature: "寒", flavors: ["苦"], meridians: ["心", "肝"], effects: ["清热凉血", "解毒", "定惊"], sources: ["HERB"], notes: "清营汤等历史方中的犀角，现行用药以水牛角代替。目录不收录犀角。", references: [yd("水牛角", "苦，寒。归心、肝经。清热凉血，解毒，定惊。")] },
+  { name: "南沙参", pinyin: "Nanshashen", nameAliases: ["NaShaShen"], nature: "微寒", flavors: ["甘"], meridians: ["肺", "胃"], effects: ["养阴清肺", "益胃生津", "化痰", "益气"], sources: ["HERB", "SymMap", "TCMSP", "ETCM"], notes: "临床“南北沙参”常并写，检索时拆分为南沙参、北沙参。ETCM 条目 TCMIP-H0286 拼音原库拼写作 NaShaShen。", references: [yd("南沙参", "甘，微寒。归肺、胃经。养阴清肺，益胃生津，化痰，益气。")] },
+  { name: "北沙参", pinyin: "Beishashen", nature: "微寒", flavors: ["甘", "微苦"], meridians: ["肺", "胃"], effects: ["养阴清肺", "益胃生津"], sources: ["HERB", "SymMap", "TCMSP", "ETCM"], notes: "临床“南北沙参”常并写，检索时拆分为南沙参、北沙参。", references: [yd("北沙参", "甘、微苦，微寒。归肺、胃经。养阴清肺，益胃生津。")] },
+  { name: "仙鹤草", pinyin: "Xianhecao", nameAliases: ["龙芽草", "LongYaCao/XianHeCao"], nature: "平", flavors: ["苦", "涩"], meridians: ["心", "肝"], effects: ["收敛止血", "截疟", "止痢", "解毒", "补虚"], sources: ["HERB", "SymMap", "TCMSP", "ETCM"], notes: "别名龙芽草；ETCM 条目 TCMIP-H1429 拼音写作 LongYaCao/XianHeCao。", references: [yd("仙鹤草", "苦、涩，平。归心、肝经。收敛止血，截疟，止痢，解毒，补虚。")] },
+  { name: "薤白", pinyin: "Xiebai", nature: "温", flavors: ["辛", "苦"], meridians: ["心", "肺", "胃", "大肠"], effects: ["通阳散结", "行气导滞"], sources: ["HERB", "SymMap", "TCMSP", "ETCM"], references: [yd("薤白", "辛、苦，温。归心、肺、胃、大肠经。通阳散结，行气导滞。")] },
+  { name: "玉竹", pinyin: "Yuzhu", nameAliases: ["萎蕤"], nature: "微寒", flavors: ["甘"], meridians: ["肺", "胃"], effects: ["养阴润燥", "生津止渴"], sources: ["HERB", "SymMap", "TCMSP", "ETCM"], references: [yd("玉竹", "甘，微寒。归肺、胃经。养阴润燥，生津止渴。")] }
 ];
 
 const curatedScoreNote = "分数 70 只表示这条已引用的关联可以出现在默认置信度筛选中，不是结合亲和力、也不是 TCMSP 网络分。";
@@ -229,7 +234,8 @@ export const compoundSeeds = [
   { name: "Ginsenoside Rb1", cn: "人参皂苷 Rb1", ob: null, dl: null, targets: {}, references: [yd("人参", "含量测定指标含人参皂苷 Rb1。")] },
   { name: "Baicalein", cn: "黄芩素", ob: null, dl: null, targets: {}, references: [yd("黄芩", "黄芩黄酮含黄芩苷、黄芩素。")] },
   { name: "Imperatorin", cn: "欧前胡素", ob: null, dl: null, targets: {}, references: [yd("白芷", "含量测定指标含欧前胡素。")] },
-  { name: "Synephrine", cn: "辛弗林", ob: null, dl: null, targets: {}, references: [yd("枳实", "含量测定指标含辛弗林。")] }
+  { name: "Synephrine", cn: "辛弗林", ob: null, dl: null, targets: {}, references: [yd("枳实", "含量测定指标含辛弗林。")] },
+  { name: "Yamogenin", cn: "雅姆皂苷元", ob: 17.2, dl: 0.81, targets: {}, references: [{ source: "TCMSP", item: "Polygonati Odorati Rhizoma (玉竹)", detail: "玉竹甾体皂苷元代表成分（TCMSP MOL003885）。" }] }
 ];
 
 export const markerLinks = [
@@ -258,7 +264,12 @@ export const markerLinks = [
   { herb: "山茱萸", compounds: ["Loganin"] },
   { herb: "生地黄", compounds: ["Catalpol"] },
   { herb: "白芷", compounds: ["Imperatorin"] },
-  { herb: "枳实", compounds: ["Synephrine"] }
+  { herb: "枳实", compounds: ["Synephrine"] },
+  { herb: "南沙参", compounds: ["Beta-sitosterol"] },
+  { herb: "北沙参", compounds: ["Beta-sitosterol", "Stigmasterol", "Quercetin", "Rutin", "Imperatorin"] },
+  { herb: "仙鹤草", compounds: ["Quercetin", "Kaempferol", "Luteolin"] },
+  { herb: "薤白", compounds: ["Quercetin", "Naringenin", "Beta-sitosterol"] },
+  { herb: "玉竹", compounds: ["Yamogenin"] }
 ];
 
 export const pathwaySeeds = [

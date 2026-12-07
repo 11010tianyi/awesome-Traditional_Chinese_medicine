@@ -6620,5 +6620,411 @@
         "detail": "苦，寒。归心、肝经。清热凉血，解毒，定惊。"
       }
     ]
+  },
+  {
+    "id": "h94",
+    "nature": "微寒",
+    "flavors": [
+      "甘"
+    ],
+    "meridians": [
+      "肺",
+      "胃"
+    ],
+    "effects": [
+      "养阴清肺",
+      "益胃生津",
+      "化痰",
+      "益气"
+    ],
+    "compounds": [
+      "c20"
+    ],
+    "sources": [
+      "HERB",
+      "SymMap",
+      "TCMSP",
+      "ETCM"
+    ],
+    "externalIds": {
+      "HERB": "HERB004102",
+      "SymMap": "SMHB00297",
+      "TCMSP": "Adenophprae Ae Radix",
+      "ETCM": [
+        "TCMIP-H0286"
+      ]
+    },
+    "sourceDetails": {
+      "HERB": {
+        "herbId": "HERB004102",
+        "pinyin": "NAN SHA SHEN",
+        "chinese": "南沙参",
+        "english": "Fourleaf Ladybell Root",
+        "latin": "Radix Adenophorae",
+        "url": "http://herb.ac.cn/Detail/?v=HERB004102&label=Herb"
+      },
+      "SymMap": {
+        "Herb_id": "SMHB00297",
+        "Class_English": "Yin-Tonifying Medicinal",
+        "Class_Chinese": "补阴药",
+        "Latin_name": "Adenophorae Radix",
+        "Chinese_name": "南沙参",
+        "Pinyin_name": "Nanshashen",
+        "English_name": "Fourleaf Ladybell Root",
+        "url": "http://www.symmap.org/detail/SMHB00297"
+      },
+      "TCMSP": {
+        "herb_cn_name": "南沙参",
+        "herb_en_name": "Adenophprae Ae Radix",
+        "herb_pinyin": "Nanshashen"
+      },
+      "ETCM": {
+        "unmatched": false,
+        "matches": [
+          {
+            "label": "TCMIP-H0286",
+            "value": "NaShaShen"
+          }
+        ]
+      }
+    },
+    "name": "南沙参",
+    "pinyin": "Nanshashen",
+    "nameAliases": [
+      "NaShaShen"
+    ],
+    "notes": "临床“南北沙参”常并写，检索时拆分为南沙参、北沙参。ETCM 条目 TCMIP-H0286 拼音原库拼写作 NaShaShen。",
+    "references": [
+      {
+        "source": "国家药典委员会《中华人民共和国药典》2020年版一部，中国医药科技出版社",
+        "item": "南沙参",
+        "detail": "甘，微寒。归肺、胃经。养阴清肺，益胃生津，化痰，益气。"
+      }
+    ]
+  },
+  {
+    "id": "h95",
+    "nature": "微寒",
+    "flavors": [
+      "甘",
+      "微苦"
+    ],
+    "meridians": [
+      "肺",
+      "胃"
+    ],
+    "effects": [
+      "养阴清肺",
+      "益胃生津"
+    ],
+    "compounds": [
+      "c20",
+      "c21",
+      "c1",
+      "c23",
+      "c46"
+    ],
+    "sources": [
+      "HERB",
+      "SymMap",
+      "TCMSP",
+      "ETCM"
+    ],
+    "externalIds": {
+      "HERB": "HERB000403",
+      "SymMap": "SMHB00040",
+      "TCMSP": "Glehniae Radix",
+      "ETCM": [
+        "TCMIP-H0570"
+      ]
+    },
+    "sourceDetails": {
+      "HERB": {
+        "herbId": "HERB000403",
+        "pinyin": "BEI SHA SHEN",
+        "chinese": "北沙参",
+        "english": "root of Coastal Glehnia",
+        "latin": "Radix Glehniae",
+        "url": "http://herb.ac.cn/Detail/?v=HERB000403&label=Herb"
+      },
+      "SymMap": {
+        "Herb_id": "SMHB00040",
+        "Class_English": "Yin-Tonifying Medicinal",
+        "Class_Chinese": "补阴药",
+        "Latin_name": "Glehniae Radix",
+        "Chinese_name": "北沙参",
+        "Pinyin_name": "Beishashen",
+        "English_name": "root of Coastal Glehnia",
+        "url": "http://www.symmap.org/detail/SMHB00040"
+      },
+      "TCMSP": {
+        "herb_cn_name": "北沙参",
+        "herb_en_name": "Glehniae Radix",
+        "herb_pinyin": "Beishashen"
+      },
+      "ETCM": {
+        "unmatched": false,
+        "matches": [
+          {
+            "label": "TCMIP-H0570",
+            "value": "BeiShaShen"
+          }
+        ]
+      }
+    },
+    "name": "北沙参",
+    "pinyin": "Beishashen",
+    "notes": "临床“南北沙参”常并写，检索时拆分为南沙参、北沙参。",
+    "references": [
+      {
+        "source": "国家药典委员会《中华人民共和国药典》2020年版一部，中国医药科技出版社",
+        "item": "北沙参",
+        "detail": "甘、微苦，微寒。归肺、胃经。养阴清肺，益胃生津。"
+      }
+    ]
+  },
+  {
+    "id": "h96",
+    "nature": "平",
+    "flavors": [
+      "苦",
+      "涩"
+    ],
+    "meridians": [
+      "心",
+      "肝"
+    ],
+    "effects": [
+      "收敛止血",
+      "截疟",
+      "止痢",
+      "解毒",
+      "补虚"
+    ],
+    "compounds": [
+      "c1",
+      "c2",
+      "c3"
+    ],
+    "sources": [
+      "HERB",
+      "SymMap",
+      "TCMSP",
+      "ETCM"
+    ],
+    "externalIds": {
+      "HERB": "HERB005977",
+      "SymMap": "SMHB00428",
+      "TCMSP": "Agrimonia Eupatoria",
+      "ETCM": [
+        "TCMIP-H1429"
+      ]
+    },
+    "sourceDetails": {
+      "HERB": {
+        "herbId": "HERB005977",
+        "pinyin": "XIAN HE CAO",
+        "chinese": "仙鹤草",
+        "english": "all - grss of Hairyvein Agrimonia",
+        "latin": "Herba Agrimoniae",
+        "url": "http://herb.ac.cn/Detail/?v=HERB005977&label=Herb"
+      },
+      "SymMap": {
+        "Herb_id": "SMHB00428",
+        "Class_English": "Astringent Hemostatic Medicinal",
+        "Class_Chinese": "收敛止血药",
+        "Latin_name": "Agrimoniae Herba",
+        "Chinese_name": "仙鹤草",
+        "Pinyin_name": "Xianhecao",
+        "English_name": "all - grss of Hairyvein Agrimonia",
+        "url": "http://www.symmap.org/detail/SMHB00428"
+      },
+      "TCMSP": {
+        "herb_cn_name": "仙鹤草",
+        "herb_en_name": "Agrimonia Eupatoria",
+        "herb_pinyin": "Xianhecao"
+      },
+      "ETCM": {
+        "unmatched": false,
+        "matches": [
+          {
+            "label": "TCMIP-H1429",
+            "value": "LongYaCao/XianHeCao"
+          }
+        ]
+      }
+    },
+    "name": "仙鹤草",
+    "pinyin": "Xianhecao",
+    "nameAliases": [
+      "龙芽草",
+      "LongYaCao/XianHeCao"
+    ],
+    "notes": "别名龙芽草；ETCM 条目 TCMIP-H1429 拼音写作 LongYaCao/XianHeCao。",
+    "references": [
+      {
+        "source": "国家药典委员会《中华人民共和国药典》2020年版一部，中国医药科技出版社",
+        "item": "仙鹤草",
+        "detail": "苦、涩，平。归心、肝经。收敛止血，截疟，止痢，解毒，补虚。"
+      }
+    ]
+  },
+  {
+    "id": "h97",
+    "nature": "温",
+    "flavors": [
+      "辛",
+      "苦"
+    ],
+    "meridians": [
+      "心",
+      "肺",
+      "胃",
+      "大肠"
+    ],
+    "effects": [
+      "通阳散结",
+      "行气导滞"
+    ],
+    "compounds": [
+      "c1",
+      "c22",
+      "c20"
+    ],
+    "sources": [
+      "HERB",
+      "SymMap",
+      "TCMSP",
+      "ETCM"
+    ],
+    "externalIds": {
+      "HERB": "HERB006191",
+      "SymMap": "SMHB00440",
+      "TCMSP": "Allium Azureum Ledeb.",
+      "ETCM": [
+        "TCMIP-H0026"
+      ]
+    },
+    "sourceDetails": {
+      "HERB": {
+        "herbId": "HERB006191",
+        "pinyin": "XIE BAI",
+        "chinese": "薤白",
+        "english": "bulb of longstamen onion",
+        "latin": "Bulbus Allii Macrostemi",
+        "url": "http://herb.ac.cn/Detail/?v=HERB006191&label=Herb"
+      },
+      "SymMap": {
+        "Herb_id": "SMHB00440",
+        "Class_English": "Qi Regulating Drugs",
+        "Class_Chinese": "理气药",
+        "Latin_name": "Allii Macrostemonis Bulbus",
+        "Chinese_name": "薤白",
+        "Pinyin_name": "Xiebai",
+        "English_name": "bulb of longstamen onion",
+        "url": "http://www.symmap.org/detail/SMHB00440"
+      },
+      "TCMSP": {
+        "herb_cn_name": "薤白",
+        "herb_en_name": "Allium Azureum Ledeb.",
+        "herb_pinyin": "Xiebai"
+      },
+      "ETCM": {
+        "unmatched": false,
+        "matches": [
+          {
+            "label": "TCMIP-H0026",
+            "value": "XieBai"
+          }
+        ]
+      }
+    },
+    "name": "薤白",
+    "pinyin": "Xiebai",
+    "references": [
+      {
+        "source": "国家药典委员会《中华人民共和国药典》2020年版一部，中国医药科技出版社",
+        "item": "薤白",
+        "detail": "辛、苦，温。归心、肺、胃、大肠经。通阳散结，行气导滞。"
+      }
+    ]
+  },
+  {
+    "id": "h98",
+    "nature": "微寒",
+    "flavors": [
+      "甘"
+    ],
+    "meridians": [
+      "肺",
+      "胃"
+    ],
+    "effects": [
+      "养阴润燥",
+      "生津止渴"
+    ],
+    "compounds": [
+      "c48"
+    ],
+    "sources": [
+      "HERB",
+      "SymMap",
+      "TCMSP",
+      "ETCM"
+    ],
+    "externalIds": {
+      "HERB": "HERB006754",
+      "SymMap": "SMHB00468",
+      "TCMSP": "Polygonati Odorati Rhizoma",
+      "ETCM": [
+        "TCMIP-H0028"
+      ]
+    },
+    "sourceDetails": {
+      "HERB": {
+        "herbId": "HERB006754",
+        "pinyin": "YU ZHU",
+        "chinese": "玉竹",
+        "english": "Fragrant Solomonseal Rhizome",
+        "latin": "Rhizoma Polygoti Odorati",
+        "url": "http://herb.ac.cn/Detail/?v=HERB006754&label=Herb"
+      },
+      "SymMap": {
+        "Herb_id": "SMHB00468",
+        "Class_English": "Yin-Tonifying Medicinal",
+        "Class_Chinese": "补阴药",
+        "Latin_name": "Polygonati Odorati Rhizoma",
+        "Chinese_name": "玉竹",
+        "Pinyin_name": "Yuzhu",
+        "English_name": "Fragrant Solomonseal Rhizome",
+        "url": "http://www.symmap.org/detail/SMHB00468"
+      },
+      "TCMSP": {
+        "herb_cn_name": "玉竹",
+        "herb_en_name": "Polygonati Odorati Rhizoma",
+        "herb_pinyin": "Yuzhu"
+      },
+      "ETCM": {
+        "unmatched": false,
+        "matches": [
+          {
+            "label": "TCMIP-H0028",
+            "value": "YuZhu"
+          }
+        ]
+      }
+    },
+    "name": "玉竹",
+    "pinyin": "Yuzhu",
+    "nameAliases": [
+      "萎蕤"
+    ],
+    "references": [
+      {
+        "source": "国家药典委员会《中华人民共和国药典》2020年版一部，中国医药科技出版社",
+        "item": "玉竹",
+        "detail": "甘，微寒。归肺、胃经。养阴润燥，生津止渴。"
+      }
+    ]
   }
 ]

@@ -264,6 +264,25 @@ function loadFormula(formulaId) {
   analyzePrescription();
 }
 
+const COMPOUND_HERB_EXPANSIONS = {
+  南北沙参: ["南沙参", "北沙参"],
+  生熟地: ["生地黄", "熟地黄"],
+  生熟地黄: ["生地黄", "熟地黄"],
+  赤白芍: ["赤芍", "白芍"],
+  苍白术: ["苍术", "白术"]
+};
+
+function findHerbByTerm(term) {
+  if (herbByName[term]) return herbByName[term];
+  const lower = term.toLowerCase();
+  return db.herbs.find(
+    (herb) =>
+      herb.pinyin.toLowerCase() === lower ||
+      (herb.nameAliases || []).some((alias) => String(alias).toLowerCase() === lower) ||
+      term.includes(herb.name)
+  );
+}
+
 function analyzePrescription() {
   const raw = $("#prescriptionInput").value;
   const terms = parsePrescriptionTerms(raw);
@@ -271,7 +290,7 @@ function analyzePrescription() {
   const herbs = [];
   const missing = [];
   terms.forEach((term) => {
-    const found = herbByName[term] || db.herbs.find((herb) => herb.pinyin.toLowerCase() === term.toLowerCase() || term.includes(herb.name));
+    const found = findHerbByTerm(term);
     if (found && !herbs.some((herb) => herb.id === found.id)) herbs.push(found);
     if (!found && !missing.includes(term)) missing.push(term);
   });
@@ -284,7 +303,8 @@ function parsePrescriptionTerms(raw) {
   return raw
     .split(/[、，,\n;；\s]+/)
     .map((term) => term.replace(/[0-9.]+(g|克|钱|两|mg|毫克)?/gi, "").trim())
-    .filter(Boolean);
+    .filter(Boolean)
+    .flatMap((term) => COMPOUND_HERB_EXPANSIONS[term] || [term]);
 }
 
 async function saveCustomFormula() {
@@ -417,7 +437,7 @@ function makeSearchIndex() {
     subtitle: `${item.nature} · ${(item.flavors || []).join("/")} · 归 ${(item.meridians || []).join("、")} 经`,
     tags: item.effects || [],
     externalIds: item.externalIds || {},
-    text: [item.name, item.pinyin, item.nature, (item.flavors || []).join(" "), (item.meridians || []).join(" "), (item.effects || []).join(" "), item.caution, externalText(item)].filter(Boolean).join(" ")
+    text: [item.name, item.pinyin, (item.nameAliases || []).join(" "), item.nature, (item.flavors || []).join(" "), (item.meridians || []).join(" "), (item.effects || []).join(" "), item.caution, externalText(item)].filter(Boolean).join(" ")
   }));
   const compounds = db.compounds.map((item) => ({
     type: "compound",

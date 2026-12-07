@@ -2066,5 +2066,50 @@
       }
     ],
     "sources": []
+  },
+  {
+    "id": "c48",
+    "cn": "雅姆皂苷元",
+    "ob": 17.2,
+    "dl": 0.81,
+    "targets": {},
+    "externalIds": {
+      "HERB": "HBIN048582",
+      "SymMap": "SMIT05891",
+      "TCMSP": "MOL003885"
+    },
+    "sourceDetails": {
+      "HERB": {
+        "ingredientId": "HBIN048582",
+        "name": "Yamogenin",
+        "alias": "WQLVFSAGQJTQCK-CAKNJAFZSA-N; (25S)-spirost-5-en-3beta-ol; NSC 226132; LMST01080045; AC1L9BVW; AC-8895; S00020; (2R,5'S)-5'-tetramethylspiro[[?]-2,2'-tetrahydropyran]ol; Jamogenin; Neodiosgenin; AKOS025402417; CHEBI:10086; Spirost-5-en-3-ol, (3beta,25S)-; SCHEMBL6040875; CHEMBL400807; C08918; yamogenin; ZINC8234229; 512-06-1; 25-epi-Diosgenin",
+        "url": "http://herb.ac.cn/Detail/?v=HBIN048582&label=Ingredient"
+      },
+      "SymMap": {
+        "MOL_id": "SMIT05891",
+        "Molecule_name": "Yamogenin",
+        "PubChem_CID": "441900",
+        "TCMID_id": "22862",
+        "TCMSP_id": "MOL003885",
+        "OB_score": 17.1945,
+        "TCM_ID_id": null,
+        "CAS_id": "512-06-1",
+        "Type": null,
+        "url": "http://www.symmap.org/detail/SMIT05891"
+      },
+      "TCMSP": {
+        "MOL_ID": "MOL003885",
+        "molecule_ID": "3885",
+        "molecule_synonyms": "Yamogenin"
+      }
+    },
+    "name": "Yamogenin",
+    "references": [
+      {
+        "source": "TCMSP",
+        "item": "Polygonati Odorati Rhizoma (玉竹)",
+        "detail": "玉竹甾体皂苷元代表成分（TCMSP MOL003885）。"
+      }
+    ]
   }
 ]
