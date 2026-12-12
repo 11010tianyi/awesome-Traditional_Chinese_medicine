@@ -1,12 +1,12 @@
 # Awesome Traditional Chinese Medicine
 
-> 中医药基础药物信息查询、处方分析、网络药理学、知识图谱与可视化相关数据库、网站、开源工具索引，以及正式发布的 **TCM Insight v1.0.0** 在线工作台。  
-> 最近更新：2026-12-12（`v1.0.0` 正式发版）。已排除用户指定的 `salahalsh/NeXus`，并优先收录可直接访问、可复用或可二次开发的资源。
+> 中医药基础药物信息查询、处方分析、网络药理学、知识图谱与可视化相关数据库、网站、开源工具索引，以及正式发布的 **TCM Insight v1.0.1** 在线工作台。  
+> 最近更新：2026-12-12（`v1.0.1` 正式发版）。已排除用户指定的 `salahalsh/NeXus`，并优先收录可直接访问、可复用或可二次开发的资源。
 
 ## 文档导航
 
-- **在线工作台（v1.0.0）**：[https://11010tianyi.github.io/awesome-Traditional_Chinese_medicine/](https://11010tianyi.github.io/awesome-Traditional_Chinese_medicine/)
-- **版本开发文档**：[docs/v1.0.0-开发文档.md](./docs/v1.0.0-开发文档.md)（完整开发演进、零假数据审计与 TCMSP 重复成分合并证据）
+- **在线工作台（v1.0.1）**：[https://11010tianyi.github.io/awesome-Traditional_Chinese_medicine/](https://11010tianyi.github.io/awesome-Traditional_Chinese_medicine/)
+- **版本开发文档**：[docs/v1.0.1-开发文档.md](./docs/v1.0.1-开发文档.md)（五级通路-疾病串联与节点详情重构） · [docs/v1.0.0-开发文档.md](./docs/v1.0.0-开发文档.md)（完整开发演进、零假数据审计与 TCMSP 重复成分合并证据）
 - **用户使用文档**：[docs/用户使用文档.md](./docs/用户使用文档.md)（各模块操作指南、算法数学原理与原始数据溯源）
 - **全网高相关性清单**：[相关性资源集/Traditional_Chinese_Medicine_全网高相关性项目清单.md](./相关性资源集/Traditional_Chinese_Medicine_全网高相关性项目清单.md)
 
@@ -16,7 +16,7 @@
 1. **高质量中医药资源索引与选型基线**（涵盖 `TCMSP`、`SymMap`、`HERB`、`ETCM`、`KEGG`、`BATMAN-TCM` 及主流开源网络药理工具）；
 2. **TCM Insight v1.0.0 真实可用在线平台**：围绕 `方剂 / 药材 / 活性成分 / 人类靶点 / KEGG 通路 / 临床疾病` 六层实体提供纯前端全量查询、处方分析、网络药理与富集可视化。
 
-## 在线工具平台（TCM Insight v1.0.0）
+## 在线工具平台（TCM Insight v1.0.1）
 
 在线访问：[https://11010tianyi.github.io/awesome-Traditional_Chinese_medicine/](https://11010tianyi.github.io/awesome-Traditional_Chinese_medicine/)
 
@@ -32,7 +32,7 @@ npm run dev
 
 - **统一查询与分页分类浏览**：718 味药材（TCMSP 502 ∪ SymMap v2.0 698 并集，零「待补充」）、53 首经典方剂、1,715 个去重活性成分、521 个人类 HGNC 标准化靶点、336 条官方 KEGG 人类通路（104 条中英对照）、408 种临床疾病（110 种高频中英对照）。
 - **处方分析**：自动清洗剂量、支持南北沙参/生熟地/赤白芍/苍白术合写拆分与别名匹配，统计四气五味归经并基于真实共享成分与靶点生成核心药对；支持自定义处方保存。
-- **网络药理学与 ADME 筛选**：支持 OB / DL 阈值、保留药典指标成分、靶点置信度（95=实验验证，70–92=SVM/RF 预测）实时过滤；画布渲染清晰核心子网并支持一键导出完整全量网络。
+- **网络药理学与 ADME 筛选**：支持 OB / DL 阈值、保留药典指标成分、靶点置信度（95=实验验证，70–92=SVM/RF 预测）实时过滤；画布升级为**五级串联核心子网**（`药材 → 成分 → 靶点 → 通路 → 疾病`，基于共享靶点动态加粗连线 + 未连通疾病直连虚线开关 + 点击高亮上下游链路与 5 类实体专属详情面板），并支持一键导出完整全量网络（含 `shared_targets`）。
 - **疾病特异度富集 & KEGG 通路富集**：
   - 疾病富集采用「全库药材背景特异度 Z-score + 精确超几何检验 P/BH-FDR」，抑制槲皮素/β-谷甾醇等广谱万金油成分偏置；
   - KEGG 通路支持按官方 BRITE 大类、P/FDR 显著性与最少靶点数筛选，默认展示 Top 10 并同步网络图第 4 列，同时支持可搜索复选框**自主挑选任意通路**；

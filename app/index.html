@@ -53,7 +53,7 @@
       <main class="workspace">
         <header class="topbar">
           <div>
-            <p class="eyebrow">真实来源全量同步知识库 · v1.0.0 · TCMSP &amp; SymMap v2.0 &amp; KEGG</p>
+            <p class="eyebrow">真实来源全量同步知识库 · v1.0.1 · TCMSP &amp; SymMap v2.0 &amp; KEGG</p>
             <h2>中医药基础信息查询、处方分析和网络药理学工作台</h2>
           </div>
           <div class="run-status">
@@ -218,6 +218,10 @@
                 <option value="compact">核心子网（清晰）</option>
                 <option value="expanded">扩展子网（更多节点）</option>
               </select>
+              <label class="filter-chip checkbox-chip" title="对未经过当前展示通路的孤立疾病，保留浅色虚线直连到靶点">
+                <input id="directFallbackCheck" type="checkbox" checked />
+                <span>未连通疾病显示直连虚线</span>
+              </label>
             </div>
           </div>
 
@@ -238,7 +242,8 @@
             <span><i class="legend compound"></i>成分</span>
             <span><i class="legend target"></i>靶点</span>
             <span><i class="legend pathway"></i>通路</span>
-            <span><i class="legend disease"></i>疾病（按特异度富集）</span>
+            <span><i class="legend disease"></i>疾病</span>
+            <span class="legend-note">· 紫红粗线：通路↔疾病共享靶点串联（越粗共享靶点越多）；虚线：未经过当前通路的靶点直连疾病</span>
           </div>
         </section>
 

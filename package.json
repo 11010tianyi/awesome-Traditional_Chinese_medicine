@@ -1,6 +1,6 @@
 {
   "name": "awesome-traditional-chinese-medicine",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "TCM knowledge search, prescription analysis, network pharmacology and disease enrichment platform.",
   "scripts": {

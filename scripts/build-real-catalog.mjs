@@ -879,7 +879,7 @@ async function main() {
   const bilingualDiseases = diseases.filter((d) => d.bilingual).length;
 
   const syncStatus = {
-    version: "1.0.0",
+    version: "1.0.1",
     generatedAt,
     verifiedAt: generatedAt,
     note: `TCM Insight v1.0.0 真实全量同步快照：合并 SymMap v2.0（698 味活跃药材）与 TCMSP（502 味药材）并补齐 17 味药性归经，共 ${herbs.length} 味药材（零「待补充」）；去重合并 TCMSP 重复 MOL_ID（${mergedDupGroups} 组共合并 ${mergedExtraMolIds} 条冗余成分），保留 ${compounds.length} 个成分、${targets.length} 个人类 HGNC 标准化靶点；接入官方 KEGG 人类通路库（${pathways.length} 条真实通路覆盖 ${targetsWithPathways} 个靶点，零伪造 p 值）与清理后的 ${diseases.length} 种临床疾病（过滤 ${excludedDiseaseHits.size} 条非疾病药物分类词）。`,

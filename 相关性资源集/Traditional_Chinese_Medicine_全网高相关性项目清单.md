@@ -1,7 +1,7 @@
 # Awesome Traditional Chinese Medicine（本项目）全网高相关性项目集合
 
 > **说明**：本文档以本项目「中医药基础药物信息查询、中医药处方分析、网络药理学、知识图谱与可视化」定位为锚点，汇总高度相关的网页数据库、开源工具、处方分析项目、网络药理学流程和通用可视化/富集分析底座。  
-> **整理与核验时间**：初版整理于 2026-05-16；2026-12-12 随 **TCM Insight `v1.0.0`** 发版更新站点状态、接口核验结果与项目落地进度。已排除用户指定的 `salahalsh/NeXus`。  
+> **整理与核验时间**：初版整理于 2026-05-16；2026-12-12 随 **TCM Insight `v1.0.1`** 发版更新站点状态、接口核验结果与项目落地进度。已排除用户指定的 `salahalsh/NeXus`。  
 > **排序规则**：按 **与本项目主题的相关性得分（10 分制，高到低）** 降序排列；同分时优先「即开即用数据库/网站 → 可运行开源工具 → 论文代码/单病种流程 → 通用底座」。
 
 **相关性打分维度（综合）**
@@ -136,17 +136,17 @@
 
 ---
 
-## 与本项目工具网站（TCM Insight v1.0.0）的落地对照
+## 与本项目工具网站（TCM Insight v1.0.1）的落地对照
 
-本项目已从早期的 awesome 资源清单演进并正式发布了在线工具平台 **TCM Insight `v1.0.0`**（在线地址：https://11010tianyi.github.io/awesome-Traditional_Chinese_medicine/ ，详见 [开发文档](../docs/v1.0.0-开发文档.md) 与 [使用文档](../docs/用户使用文档.md)）。各模块与上述选型基线的落地进度如下：
+本项目已从早期的 awesome 资源清单演进并正式发布了在线工具平台 **TCM Insight `v1.0.1`**（在线地址：https://11010tianyi.github.io/awesome-Traditional_Chinese_medicine/ ，详见 [v1.0.1 开发文档](../docs/v1.0.1-开发文档.md)、[v1.0.0 开发文档](../docs/v1.0.0-开发文档.md) 与 [使用文档](../docs/用户使用文档.md)）。各模块与上述选型基线的落地进度如下：
 
-| 模块 | 规划功能 | `v1.0.0` 落地状态 | 实际采用的数据/技术底座 |
+| 模块 | 规划功能 | `v1.0.1` 落地状态 | 实际采用的数据/技术底座 |
 |:---|:---|:---|:---|
 | 统一搜索 | 药材、方剂、成分、靶点、通路、疾病一框检索 | **已落地**（718 药材 / 1,715 去重成分 / 521 靶点 / 336 KEGG 通路 / 408 疾病） | TCMSP、SymMap v2.0、KEGG、HERB、ETCM、UniProtKB |
 | 处方分析 | 药味识别、四气五味归经、核心药对、自定义方剂 | **已落地**（含合写拆词、别名匹配、药典安全警示；关联规则/多方聚类列为后续扩展） | 《中国药典》2020、经典方书、SymMap v2.0 |
-| 网络药理学 | ADME 筛选、置信度过滤、五层网络、疾病/通路富集 | **已落地**（核心子网 + 疾病特异度 Z-score + KEGG 超几何富集与自选通路 + 实时 GO/KEGG；STRING PPI 列为后续扩展） | TCMSP、SymMap v2.0、KEGG REST API、clusterProfiler / g:Profiler |
-| 可视化 | 关系网络、富集条形图/气泡图/富集网络、ADME 图 | **已落地**（SVG 核心子网、疾病与通路双语统计表、GO/KEGG 图表） | 纯前端原生 SVG / Canvas |
-| 导出 | CSV、GraphML、JSON、SVG/PNG、溯源报告 | **已落地**（全量网络边 CSV、Cytoscape GraphML、JSON、SVG、2x PNG、疾病/通路 CSV、Markdown 报告） | 浏览器端直接生成，兼容 Cytoscape / Gephi |
+| 网络药理学 | ADME 筛选、置信度过滤、五级串联网络、疾病/通路富集 | **已落地**（五级串联核心子网 + 通路↔疾病共享靶点边 + 疾病特异度 Z-score + KEGG 超几何富集与自选通路 + 实时 GO/KEGG；STRING PPI 列为后续扩展） | TCMSP、SymMap v2.0、KEGG REST API、clusterProfiler / g:Profiler |
+| 可视化 | 关系网络、点击高亮与详情溯源、富集图、ADME 图 | **已落地**（五层串联 SVG 网络、节点点击高亮与 5 类实体专属详情、疾病/通路双语表、GO/KEGG 图表） | 纯前端原生 SVG / Canvas |
+| 导出 | CSV、GraphML、JSON、SVG/PNG、溯源报告 | **已落地**（全量网络边 CSV 含 `shared_targets`、Cytoscape GraphML、JSON、SVG、2x PNG、疾病/通路 CSV、Markdown 报告） | 浏览器端直接生成，兼容 Cytoscape / Gephi |
 
 ---
 
