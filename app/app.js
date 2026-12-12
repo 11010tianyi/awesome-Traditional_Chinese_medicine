@@ -49,11 +49,33 @@ const state = {
   enrichmentPlot: "go-bar",
   enrichmentBackend: null,
   enrichmentJob: null,
+  customEnrichGenes: null,
   catalogType: "herb",
   catalogQuery: "",
   catalogLimit: 60,
   network: { nodes: [], edges: [] },
-  fullNetwork: { nodes: [], edges: [] }
+  fullNetwork: { nodes: [], edges: [] },
+  // v1.1.0 Disease Analysis state
+  diseaseSelectedIds: [],
+  diseaseMissingTerms: [],
+  diseasePathwayCat: "signaling",
+  diseasePickerOpen: false,
+  diseasePickerQuery: "",
+  diseaseNetwork: { nodes: [], edges: [] },
+  diseaseFullNetwork: { nodes: [], edges: [] },
+  // v1.1.0 Formula x Disease Correspondence state
+  fdSelectedIds: [],
+  fdMissingTerms: [],
+  fdCustomLocked: false,
+  fdAutoReason: "",
+  fdLayout: "4col",
+  fdDirectFallback: true,
+  fdPathwayCat: "signaling",
+  fdPickerOpen: false,
+  fdPickerQuery: "",
+  fdResult: null,
+  fdNetwork: { nodes: [], edges: [] },
+  fdFullNetwork: { nodes: [], edges: [] }
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -283,10 +305,15 @@ async function init() {
   $("#networkDensitySelect").value = state.networkDensity;
   const directChk = $("#directFallbackCheck");
   if (directChk) directChk.checked = state.showDirectFallback;
+  const fdLayoutSel = $("#fdLayoutSelect");
+  if (fdLayoutSel) fdLayoutSel.value = state.fdLayout;
+  const fdDirectChk = $("#fdDirectFallbackCheck");
+  if (fdDirectChk) fdDirectChk.checked = state.fdDirectFallback;
   renderFormulaSelect();
   renderEntityFilters();
   renderCatalogFilters();
   bindEvents();
+  initDiseaseModuleDefaults();
   loadFormula("f1");
   renderAll();
   detectEnrichmentBackend().then(() => {
@@ -306,7 +333,8 @@ function hydrateIcons() {
     table: '<rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M3 10h18"></path><path d="M9 4v16"></path>',
     braces: '<path d="M8 3H7a3 3 0 0 0-3 3v3a2 2 0 0 1-2 2 2 2 0 0 1 2 2v3a3 3 0 0 0 3 3h1"></path><path d="M16 3h1a3 3 0 0 1 3 3v3a2 2 0 0 0 2 2 2 2 0 0 0-2 2v3a3 3 0 0 1-3 3h-1"></path>',
     image: '<rect x="3" y="5" width="18" height="14" rx="2"></rect><circle cx="8" cy="10" r="2"></circle><path d="m21 16-5-5L5 19"></path>',
-    "file-text": '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><path d="M14 2v6h6"></path><path d="M8 13h8"></path><path d="M8 17h6"></path>'
+    "file-text": '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><path d="M14 2v6h6"></path><path d="M8 13h8"></path><path d="M8 17h6"></path>',
+    layers: '<polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline>'
   };
   document.querySelectorAll("[data-icon]").forEach((element) => {
     const name = element.dataset.icon;
@@ -415,7 +443,10 @@ function bindEvents() {
     if (button && !button.disabled) {
       const action = button.dataset.enrichAction;
       if (action === "run") runEnrichmentAnalysis();
-      else if (action === "plot") {
+      else if (action === "reset-genes") {
+        state.customEnrichGenes = null;
+        renderEnrichment();
+      } else if (action === "plot") {
         state.enrichmentPlot = button.dataset.plot;
         renderEnrichment();
       } else if (action.startsWith("download-")) downloadEnrichment(action.slice("download-".length));
@@ -505,6 +536,8 @@ function bindEvents() {
   $("#exportSvg").addEventListener("click", exportSvg);
   $("#exportPng").addEventListener("click", exportPng);
   $("#exportMd").addEventListener("click", exportMarkdown);
+
+  bindDiseaseAndCorrespondenceEvents();
 }
 
 function renderFormulaSelect() {
@@ -559,9 +592,12 @@ function loadFormula(formulaId) {
   state.formulaId = formula.id;
   state.isCustomInput = false;
   state.customPathwayIds = [];
+  state.fdCustomLocked = false;
+  state.customEnrichGenes = null;
   $("#formulaSelect").value = formula.id;
   $("#prescriptionInput").value = formula.herbs.map((name) => `${name} 10g`).join("、");
   analyzePrescription();
+  applyRecommendedDiseasesForFormula();
 }
 
 const COMPOUND_HERB_EXPANSIONS = {
@@ -682,6 +718,8 @@ function renderAll() {
   renderSearchResults();
   if (!$("#catalog").classList.contains("is-hidden")) renderCatalog();
   renderPrescription();
+  renderDiseaseAnalysis();
+  renderFormulaDiseaseAnalysis();
   buildNetwork();
   renderNetwork();
   renderVisualPanel();
@@ -1577,7 +1615,9 @@ function renderNodeDetails(key) {
   } else if (node.type === "target") {
     title = d.symbol;
     if (d.name) blocks.push(detailBlock("蛋白全称", escapeHtml(d.name)));
-    blocks.push(detailBlock("当前最高置信度", `${escapeHtml(d.score)}${Number(d.score) >= 95 ? "（TCMSP/DrugBank 实验验证）" : "（TCMSP SVM/RF 预测）"}`));
+    if (d.score !== null && d.score !== undefined && !d.diseaseOnly) {
+      blocks.push(detailBlock("当前最高置信度", `${escapeHtml(d.score)}${Number(d.score) >= 95 ? "（TCMSP/DrugBank 实验验证）" : "（TCMSP SVM/RF 预测）"}`));
+    }
     if ((d.herbNames || []).length) {
       blocks.push(detailBlock(`关联处方药材（${d.herbNames.length} 味）`, escapeHtml(d.herbNames.join("、"))));
     }
@@ -1585,13 +1625,16 @@ function renderNodeDetails(key) {
       const compNames = d.compoundIds.map((cid) => compoundsById[cid]?.cn || compoundsById[cid]?.name || cid);
       blocks.push(detailBlock(`作用活性成分（${compNames.length} 个）`, `${escapeHtml(compNames.slice(0, 10).join("、"))}${compNames.length > 10 ? "…" : ""}`));
     }
+    if ((d.matchedDiseaseNames || []).length) {
+      blocks.push(detailBlock(`当前所选命中疾病（${d.matchedDiseaseNames.length} 种）`, escapeHtml(d.matchedDiseaseNames.join("、"))));
+    }
     const pNames = (d.pathways || []).map((pid) => pathwaysById[pid]).filter(Boolean);
     if (pNames.length) {
       blocks.push(detailBlock(`所属 KEGG 通路（${pNames.length} 条）`, `${escapeHtml(pNames.slice(0, 8).map((p) => `${p.kegg} ${p.cn || p.name}`).join("、"))}${pNames.length > 8 ? "…" : ""}`));
     }
     const dNames = (d.diseases || []).map((did) => diseasesById[did]).filter(Boolean);
     if (dNames.length) {
-      blocks.push(detailBlock(`关联临床疾病（${dNames.length} 种）`, `${escapeHtml(dNames.slice(0, 8).map((x) => x.cn || x.name).join("、"))}${dNames.length > 8 ? "…" : ""}`));
+      blocks.push(detailBlock(`全库关联临床疾病（${dNames.length} 种）`, `${escapeHtml(dNames.slice(0, 8).map((x) => x.cn || x.name).join("、"))}${dNames.length > 8 ? "…" : ""}`));
     }
     if (d.externalIds) blocks.push(detailBlock("外部数据库 ID", renderExternalIdLinks(d.externalIds)));
   } else if (node.type === "pathway") {
@@ -1607,7 +1650,12 @@ function renderNodeDetails(key) {
     ));
     if ((d.herbs || []).length) blocks.push(detailBlock(`主要贡献药味（${d.herbs.length} 味）`, escapeHtml(d.herbs.join("、"))));
     if ((d.targets || []).length) {
-      blocks.push(detailBlock(`当前处方命中靶点（${d.targets.length} 个）`, `${escapeHtml(d.targets.slice(0, 18).join("、"))}${d.targets.length > 18 ? "…" : ""}`));
+      const targetLabel = d.isIntersection
+        ? `处方∩疾病共享命中靶点（${d.targets.length} 个）`
+        : d.diseaseOnly
+          ? `所选疾病命中靶点（${d.targets.length} 个）`
+          : `当前处方命中靶点（${d.targets.length} 个）`;
+      blocks.push(detailBlock(targetLabel, `${escapeHtml(d.targets.slice(0, 18).join("、"))}${d.targets.length > 18 ? "…" : ""}`));
     }
     if ((d.linkedDiseases || []).length) {
       const items = d.linkedDiseases.slice(0, 8).map((item) => `<li><strong>${escapeHtml(item.label)}</strong>（共享 ${item.shared.length} 靶点：${escapeHtml(item.shared.slice(0, 5).join(", "))}${item.shared.length > 5 ? "…" : ""}）</li>`).join("");
@@ -1615,13 +1663,25 @@ function renderNodeDetails(key) {
     }
   } else if (node.type === "disease") {
     title = d.label || formatDiseaseLabel(d);
-    blocks.push(detailBlock(
-      "疾病富集统计",
-      `特异度 Z：<strong>${Number(d.zScore || 0).toFixed(2)}</strong> · 命中/背景：${d.hits}/${d.bgCount}<br>富集倍数：${Number(d.fold || 0).toFixed(2)}x · 超几何 P：${formatP(d.pValue)} · BH-FDR：${formatP(d.fdr)}`
-    ));
+    if (d.diseaseOnly) {
+      blocks.push(detailBlock(
+        "收录关联靶点",
+        `已映射 <strong>${d.hits}</strong> 个人类 HGNC 标准化靶点（全库背景 ${d.bgCount} 个，来自 TCMSP / TTD 疾病注释）`
+      ));
+    } else {
+      blocks.push(detailBlock(
+        "疾病富集统计",
+        `特异度 Z：<strong>${Number(d.zScore || 0).toFixed(2)}</strong> · 命中/背景：${d.hits}/${d.bgCount}<br>富集倍数：${Number(d.fold || 0).toFixed(2)}x · 超几何 P：${formatP(d.pValue)} · BH-FDR：${formatP(d.fdr)}`
+      ));
+    }
     if ((d.herbs || []).length) blocks.push(detailBlock(`主要贡献药味（${d.herbs.length} 味）`, escapeHtml(d.herbs.join("、"))));
     if ((d.targets || []).length) {
-      blocks.push(detailBlock(`当前处方命中靶点（${d.targets.length} 个）`, `${escapeHtml(d.targets.slice(0, 18).join("、"))}${d.targets.length > 18 ? "…" : ""}`));
+      const dTargetLabel = d.diseaseOnly
+        ? `该疾病关联靶点（${d.targets.length} 个）`
+        : d.isFocusedFormulaDisease
+          ? `处方∩疾病共享靶点（${d.targets.length} 个）`
+          : `当前处方命中靶点（${d.targets.length} 个）`;
+      blocks.push(detailBlock(dTargetLabel, `${escapeHtml(d.targets.slice(0, 18).join("、"))}${d.targets.length > 18 ? "…" : ""}`));
     }
     if ((d.linkedPathways || []).length) {
       const items = d.linkedPathways.slice(0, 8).map((item) => `<li><strong>${escapeHtml(item.kegg)} ${escapeHtml(item.label)}</strong>（共享 ${item.shared.length} 靶点：${escapeHtml(item.shared.slice(0, 5).join(", "))}${item.shared.length > 5 ? "…" : ""}）</li>`).join("");
@@ -1839,17 +1899,19 @@ function renderEnrichment() {
   const shownGenes = input.genes.slice(0, 36);
   const extraGenes = input.genes.length - shownGenes.length;
 
+  const customSrc = state.customEnrichGenes;
   $("#visualPanel").innerHTML = `
     <div class="enrichment-layout">
       <section class="enrichment-run">
         <div class="panel-title">GO / KEGG 实时富集分析（全人类基因组背景）</div>
-        <p class="hint-row">${escapeHtml(enrichmentBackendText())} 默认物种为人类 Homo sapiens，输入当前处方按多药共靶频次排序的标准化 HGNC 基因符号（共 ${input.genes.length} 个，置信度 ≥ ${state.minConfidence}）。本地 KEGG 超几何富集与自选通路请直接查看「KEGG 通路」标签页。</p>
+        <p class="hint-row">${escapeHtml(enrichmentBackendText())} 默认物种为人类 Homo sapiens。当前输入来源：<strong>${escapeHtml(customSrc ? customSrc.label : `当前处方全部靶点（置信度 ≥ ${state.minConfidence}）`)}</strong>（共 ${input.genes.length} 个标准化 HGNC 基因）。</p>
         <div class="gene-chip-row">
           ${shownGenes.map((gene) => `<span class="chip">${escapeHtml(gene.symbol)}</span>`).join("") || "<span class='hint-row'>当前没有可提交的靶点基因。</span>"}
           ${extraGenes > 0 ? `<span class="chip missing">+${extraGenes} 个其余靶点（提交时一并纳入）</span>` : ""}
         </div>
         <div class="enrichment-actions">
           <button class="primary-button" data-enrich-action="run" ${input.genes.length < 2 || job?.status === "running" ? "disabled" : ""}>${job?.status === "running" ? "正在分析…" : "运行 GO/KEGG 实时富集"}</button>
+          ${customSrc ? `<button class="ghost-button" type="button" data-enrich-action="reset-genes">切回当前处方全部靶点</button>` : ""}
           <span class="hint-row">将提交 ${input.genes.length} 个人类 HGNC 基因。</span>
         </div>
         ${renderEnrichmentResult(job, stale)}
@@ -1859,6 +1921,10 @@ function renderEnrichment() {
 }
 
 function enrichmentInput() {
+  if (state.customEnrichGenes?.genes?.length) {
+    const genes = state.customEnrichGenes.genes;
+    return { genes, signature: `${state.customEnrichGenes.label}|${genes.map((g) => g.symbol).join("|")}` };
+  }
   const genes = selectedTargets().map((target) => ({
     symbol: target.symbol,
     name: target.name,
@@ -2415,7 +2481,7 @@ function exportMarkdown() {
     `# ${activeFormulaLabel()} 网络药理学分析报告`,
     "",
     `- 生成时间：${new Date().toLocaleString("zh-CN", { hour12: false })}`,
-    `- 平台版本：TCM Insight v1.0.1`,
+    `- 平台版本：TCM Insight v1.1.0`,
     `- 数据底座：TCMSP (502 药材) ∪ SymMap v2.0 (698 药材) + 官方 KEGG 人类通路 (${db.pathways.length} 条) · 共 ${db.herbs.length} 味药材、${db.compounds.length} 去重成分、${db.targets.length} 人类靶点、${db.diseases.length} 种疾病`,
     `- 筛选参数：OB ≥ ${state.minOb}% · DL ≥ ${state.minDl} · ${state.keepMarkers ? "保留药典指标成分" : "严格 ADME"} · 靶点置信度 ≥ ${state.minConfidence}`,
     `- 汇总指标：药味 ${state.activeHerbs.length} 味 · 候选活性成分 ${compounds.length} 个 · 标准化靶点 ${targets.length} 个 · 命中通路 ${pInfo.filtered.length} 条 · 命中疾病 ${diseases.length} 种`,
@@ -2446,6 +2512,1166 @@ function toast(message) {
   el.classList.add("show");
   window.clearTimeout(toast.timer);
   toast.timer = window.setTimeout(() => el.classList.remove("show"), 2400);
+}
+
+// ============================================================================
+// v1.1.0: Disease Analysis & Formula × Disease Correspondence Analysis
+// ============================================================================
+
+const DISEASE_PRESETS = {
+  respiratory: {
+    label: "呼吸与肺系疾病",
+    names: ["支气管哮喘", "慢性阻塞性肺疾病 (COPD)", "咳嗽", "呼吸系统疾病", "肺炎链球菌感染", "阻塞性气道疾病", "过敏性鼻炎"]
+  },
+  cardio: {
+    label: "心脑血管疾病",
+    names: ["冠心病", "动脉粥样硬化", "心肌梗死", "缺血性脑卒中", "心力衰竭", "血栓性疾病", "高血压"]
+  },
+  metabolic: {
+    label: "代谢与糖尿病相关",
+    names: ["2型糖尿病", "糖尿病", "胰岛素抵抗", "肥胖症", "血脂异常"]
+  },
+  neuro: {
+    label: "神经与情志疾病",
+    names: ["失眠症", "焦虑障碍", "抑郁症", "认知功能障碍", "偏头痛", "阿尔茨海默病"]
+  },
+  inflammation: {
+    label: "炎症与免疫疾病",
+    names: ["类风湿关节炎", "骨关节炎", "炎症反应", "炎症性疾病", "银屑病", "细菌感染"]
+  },
+  digestive: {
+    label: "消化系统疾病",
+    names: ["克罗恩病", "溃疡性结肠炎", "炎症性肠病 (IBD)", "消化性溃疡", "腹泻", "恶心呕吐"]
+  }
+};
+
+const DISEASE_QUERY_ALIASES = {
+  慢阻肺: "慢性阻塞性肺疾病 (COPD)",
+  copd: "慢性阻塞性肺疾病 (COPD)",
+  哮喘: "支气管哮喘",
+  肺炎: "肺炎链球菌感染",
+  支气管炎: "阻塞性气道疾病",
+  支气管: "支气管哮喘",
+  脑卒中: "缺血性脑卒中",
+  中风: "缺血性脑卒中",
+  心梗: "心肌梗死",
+  心衰: "心力衰竭",
+  失眠: "失眠症",
+  焦虑: "焦虑障碍",
+  抑郁: "抑郁症",
+  老年痴呆: "阿尔茨海默病",
+  帕金森: "帕金森病",
+  高血脂: "血脂异常",
+  血栓: "血栓性疾病",
+  风湿: "类风湿关节炎",
+  胃溃疡: "消化性溃疡",
+  肠炎: "炎症性肠病 (IBD)",
+  鼻炎: "过敏性鼻炎"
+};
+
+function parseDiseaseTerms(raw) {
+  return String(raw || "")
+    .split(/[、，,\n;；]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+}
+
+function findDiseaseByTerm(term) {
+  const raw = String(term || "").trim();
+  if (!raw) return null;
+  const lower = raw.toLowerCase();
+  const aliasTarget = DISEASE_QUERY_ALIASES[lower] || DISEASE_QUERY_ALIASES[raw];
+  const probe = aliasTarget ? aliasTarget.toLowerCase() : lower;
+
+  // 1. Exact match on cn, name, or "cn (name)"
+  const exact = db.diseases.find((d) => {
+    const cn = String(d.cn || "").toLowerCase();
+    const en = String(d.name || "").toLowerCase();
+    const full = formatDiseaseLabel(d).toLowerCase();
+    return cn === probe || en === probe || full === probe || cn === lower || en === lower;
+  });
+  if (exact) return exact;
+
+  // 2. Substring match (prefer higher background target count)
+  const subs = db.diseases
+    .filter((d) => {
+      const cn = String(d.cn || "").toLowerCase();
+      const en = String(d.name || "").toLowerCase();
+      return cn.includes(probe) || en.includes(probe) || (lower.length >= 2 && (cn.includes(lower) || en.includes(lower)));
+    })
+    .sort((a, b) => (b.bgCount || 0) - (a.bgCount || 0) || a.name.length - b.name.length);
+  return subs[0] || null;
+}
+
+function resolveDiseaseInput(raw) {
+  const terms = parseDiseaseTerms(raw);
+  const ids = [];
+  const missing = [];
+  terms.forEach((term) => {
+    const hit = findDiseaseByTerm(term);
+    if (hit && !ids.includes(hit.id)) ids.push(hit.id);
+    if (!hit && !missing.includes(term)) missing.push(term);
+  });
+  return { ids, missing };
+}
+
+function diseaseIdsToInputText(ids) {
+  return ids.map((id) => diseasesById[id]?.cn || diseasesById[id]?.name).filter(Boolean).join("、");
+}
+
+function initDiseaseModuleDefaults() {
+  const preset = DISEASE_PRESETS.respiratory;
+  const res = resolveDiseaseInput(preset.names.join("、"));
+  state.diseaseSelectedIds = res.ids;
+  state.diseaseMissingTerms = res.missing;
+  const inputEl = $("#diseaseInput");
+  if (inputEl) inputEl.value = diseaseIdsToInputText(res.ids);
+}
+
+function recommendDiseasesForActiveFormula() {
+  const formula = state.isCustomInput ? null : db.formulas.find((f) => f.id === state.formulaId);
+  const primaryText = [
+    formula?.name || "",
+    formula?.indication || "",
+    ...(formula?.tags || [])
+  ].filter(Boolean).join(" ");
+  const herbText = state.activeHerbs.flatMap((h) => [...(h.effects || []), ...(h.meridians || [])]).join(" ");
+  const text = `${primaryText} ${herbText}`.trim();
+
+  let key = "respiratory";
+  let reasonLabel = "呼吸与肺系疾病";
+  if (/失眠|不寐|安神|脏躁|虚烦|虚热内扰|疏肝|解郁|梅核气|胆胃|酸枣仁|天王补心/.test(primaryText)) {
+    key = "neuro";
+    reasonLabel = "神经与情志疾病";
+  } else if (/血瘀|活血|中风|胸痹|心悸|复脉|血痹|蓄血|胞宫/.test(primaryText)) {
+    key = "cardio";
+    reasonLabel = "心脑血管疾病";
+  } else if (/风热|风寒|咳嗽|止咳|化痰|咳喘|宣肺|解表|温病|痰饮|肺/.test(primaryText)) {
+    key = "respiratory";
+    reasonLabel = "呼吸与肺系疾病";
+  } else if (/泄泻|脾胃|湿滞|阳明腑实|攻下|痢|黄疸|虚寒|和胃|化湿|燥湿/.test(primaryText)) {
+    key = "digestive";
+    reasonLabel = "消化系统疾病";
+  } else if (/肾阴|肾阳|气阴|消渴|补阴|温阳|补气|阳虚|固表/.test(primaryText)) {
+    key = "metabolic";
+    reasonLabel = "代谢与糖尿病相关";
+  } else if (/火毒|湿热|疫毒|清热解毒|营分/.test(primaryText)) {
+    key = "inflammation";
+    reasonLabel = "炎症与免疫疾病";
+  } else if (/止咳|化痰|宣肺|润肺|肺经|肺/.test(herbText)) {
+    key = "respiratory";
+    reasonLabel = "呼吸与肺系疾病";
+  } else if (/安神|定惊|解郁/.test(herbText)) {
+    key = "neuro";
+    reasonLabel = "神经与情志疾病";
+  } else if (/活血|化瘀|心经/.test(herbText)) {
+    key = "cardio";
+    reasonLabel = "心脑血管疾病";
+  } else if (/健脾|和胃|消食|脾经|胃经/.test(herbText)) {
+    key = "digestive";
+    reasonLabel = "消化系统疾病";
+  } else if (/补肾|滋阴|肾经/.test(herbText)) {
+    key = "metabolic";
+    reasonLabel = "代谢与糖尿病相关";
+  } else if (/清热|解毒/.test(text)) {
+    key = "inflammation";
+    reasonLabel = "炎症与免疫疾病";
+  }
+
+  const preset = DISEASE_PRESETS[key];
+  const resolved = resolveDiseaseInput(preset.names.join("、"));
+  const basis = formula ? `「${formula.name}」（${formula.indication}）` : `当前自定义处方（${state.activeHerbs.length} 味）`;
+  return {
+    ids: resolved.ids,
+    reason: `根据 ${basis} 自动推荐「${reasonLabel}」，可随时手动编辑或从全库勾选`
+  };
+}
+
+function applyRecommendedDiseasesForFormula() {
+  const rec = recommendDiseasesForActiveFormula();
+  state.fdSelectedIds = rec.ids;
+  state.fdMissingTerms = [];
+  state.fdAutoReason = rec.reason;
+  const inputEl = $("#fdDiseaseInput");
+  if (inputEl) inputEl.value = diseaseIdsToInputText(rec.ids);
+}
+
+function bindDiseaseAndCorrespondenceEvents() {
+  // --- Disease Analysis events ---
+  const presetSel = $("#diseasePresetSelect");
+  if (presetSel) {
+    presetSel.addEventListener("change", (event) => {
+      const p = DISEASE_PRESETS[event.target.value];
+      if (!p) return;
+      const res = resolveDiseaseInput(p.names.join("、"));
+      state.diseaseSelectedIds = res.ids;
+      state.diseaseMissingTerms = res.missing;
+      $("#diseaseInput").value = diseaseIdsToInputText(res.ids);
+      renderDiseaseAnalysis();
+      toast(`已载入「${p.label}」预设。`);
+    });
+  }
+
+  const analyzeDisBtn = $("#analyzeDiseaseBtn");
+  if (analyzeDisBtn) {
+    analyzeDisBtn.addEventListener("click", () => {
+      const res = resolveDiseaseInput($("#diseaseInput").value);
+      state.diseaseSelectedIds = res.ids;
+      state.diseaseMissingTerms = res.missing;
+      renderDiseaseAnalysis();
+      toast("疾病靶点与通路映射分析已更新。");
+    });
+  }
+
+  const toggleDisPicker = $("#toggleDiseasePickerBtn");
+  if (toggleDisPicker) {
+    toggleDisPicker.addEventListener("click", () => {
+      state.diseasePickerOpen = !state.diseasePickerOpen;
+      $("#diseasePickerBox").classList.toggle("is-hidden", !state.diseasePickerOpen);
+      if (state.diseasePickerOpen) renderDiseasePickerGrid("#diseasePickerGrid", state.diseaseSelectedIds, state.diseasePickerQuery, "disease");
+    });
+  }
+
+  const disPickerSearch = $("#diseasePickerSearch");
+  if (disPickerSearch) {
+    disPickerSearch.addEventListener("input", (event) => {
+      state.diseasePickerQuery = event.target.value.trim();
+      renderDiseasePickerGrid("#diseasePickerGrid", state.diseaseSelectedIds, state.diseasePickerQuery, "disease");
+    });
+  }
+
+  const disPickerGrid = $("#diseasePickerGrid");
+  if (disPickerGrid) {
+    disPickerGrid.addEventListener("change", (event) => {
+      const chk = event.target.closest("[data-dis-pick]");
+      if (!chk) return;
+      const did = chk.dataset.disPick;
+      if (chk.checked) {
+        if (!state.diseaseSelectedIds.includes(did)) state.diseaseSelectedIds.push(did);
+      } else {
+        state.diseaseSelectedIds = state.diseaseSelectedIds.filter((id) => id !== did);
+      }
+      state.diseaseMissingTerms = [];
+      $("#diseaseInput").value = diseaseIdsToInputText(state.diseaseSelectedIds);
+      renderDiseaseAnalysis();
+    });
+  }
+
+  const disPathTabs = $("#diseasePathwayCatTabs");
+  if (disPathTabs) {
+    disPathTabs.addEventListener("click", (event) => {
+      const btn = event.target.closest("button[data-dcat]");
+      if (!btn) return;
+      state.diseasePathwayCat = btn.dataset.dcat;
+      $$("#diseasePathwayCatTabs button").forEach((b) => b.classList.toggle("active", b === btn));
+      renderDiseaseAnalysis();
+    });
+  }
+
+  const sendDisGenes = $("#sendDiseaseGenesBtn");
+  if (sendDisGenes) {
+    sendDisGenes.addEventListener("click", () => {
+      const targets = getTargetsForDiseases(state.diseaseSelectedIds);
+      if (targets.length < 2) return toast("所选疾病关联靶点不足 2 个，无法运行 GO/KEGG。");
+      sendGenesToLiveEnrichment(targets, `疾病分析（${state.diseaseSelectedIds.length} 种疾病）`);
+    });
+  }
+
+  $("#exportDiseaseSvg")?.addEventListener("click", () => exportCustomSvg("#diseaseNetworkSvg", "tcm-disease-network.svg"));
+  $("#exportDiseasePng")?.addEventListener("click", () => exportCustomPng("#diseaseNetworkSvg", "tcm-disease-network.png"));
+  $("#exportDiseaseCsv")?.addEventListener("click", () => exportCustomEdgesCsv(state.diseaseFullNetwork, "tcm-disease-network-edges.csv"));
+  $("#exportDiseaseJson")?.addEventListener("click", exportDiseaseAnalysisJson);
+
+  // --- Formula × Disease Correspondence events ---
+  $("#fdAutoMatchBtn")?.addEventListener("click", () => {
+    state.fdCustomLocked = false;
+    applyRecommendedDiseasesForFormula();
+    renderFormulaDiseaseAnalysis();
+    toast("已按当前处方主治自动推荐适配疾病。");
+  });
+
+  $("#fdAnalyzeBtn")?.addEventListener("click", () => {
+    const res = resolveDiseaseInput($("#fdDiseaseInput").value);
+    state.fdSelectedIds = res.ids;
+    state.fdMissingTerms = res.missing;
+    state.fdCustomLocked = true;
+    state.fdAutoReason = `已采用手动限定的 ${res.ids.length} 种目标疾病`;
+    renderFormulaDiseaseAnalysis();
+    toast("处方-疾病对应分析已更新。");
+  });
+
+  $("#fdTogglePickerBtn")?.addEventListener("click", () => {
+    state.fdPickerOpen = !state.fdPickerOpen;
+    $("#fdDiseasePickerBox").classList.toggle("is-hidden", !state.fdPickerOpen);
+    if (state.fdPickerOpen) renderDiseasePickerGrid("#fdDiseasePickerGrid", state.fdSelectedIds, state.fdPickerQuery, "fd");
+  });
+
+  $("#fdDiseasePickerSearch")?.addEventListener("input", (event) => {
+    state.fdPickerQuery = event.target.value.trim();
+    renderDiseasePickerGrid("#fdDiseasePickerGrid", state.fdSelectedIds, state.fdPickerQuery, "fd");
+  });
+
+  $("#fdDiseasePickerGrid")?.addEventListener("change", (event) => {
+    const chk = event.target.closest("[data-dis-pick]");
+    if (!chk) return;
+    const did = chk.dataset.disPick;
+    if (chk.checked) {
+      if (!state.fdSelectedIds.includes(did)) state.fdSelectedIds.push(did);
+    } else {
+      state.fdSelectedIds = state.fdSelectedIds.filter((id) => id !== did);
+    }
+    state.fdCustomLocked = true;
+    state.fdMissingTerms = [];
+    state.fdAutoReason = `已从全库手动勾选 ${state.fdSelectedIds.length} 种目标疾病`;
+    $("#fdDiseaseInput").value = diseaseIdsToInputText(state.fdSelectedIds);
+    renderFormulaDiseaseAnalysis();
+  });
+
+  $("#fdLayoutSelect")?.addEventListener("change", (event) => {
+    state.fdLayout = event.target.value;
+    renderFormulaDiseaseAnalysis();
+  });
+
+  $("#fdDirectFallbackCheck")?.addEventListener("change", (event) => {
+    state.fdDirectFallback = event.target.checked;
+    renderFormulaDiseaseAnalysis();
+  });
+
+  $("#fdPathwayCatTabs")?.addEventListener("click", (event) => {
+    const btn = event.target.closest("button[data-fdcat]");
+    if (!btn) return;
+    state.fdPathwayCat = btn.dataset.fdcat;
+    $$("#fdPathwayCatTabs button").forEach((b) => b.classList.toggle("active", b === btn));
+    renderFormulaDiseaseAnalysis();
+  });
+
+  $("#fdSendSharedGenesBtn")?.addEventListener("click", () => {
+    const shared = state.fdResult?.sharedTargets || [];
+    if (shared.length < 2) return toast("交集靶点不足 2 个，无法运行 GO/KEGG。");
+    sendGenesToLiveEnrichment(shared, `处方-疾病交集（${activeFormulaLabel()} ∩ ${state.fdSelectedIds.length} 种疾病）`);
+  });
+
+  $("#exportFdVennSvg")?.addEventListener("click", exportFdVennSvg);
+  $("#exportFdSvg")?.addEventListener("click", () => exportCustomSvg("#fdNetworkSvg", "tcm-formula-disease-network.svg"));
+  $("#exportFdPng")?.addEventListener("click", () => exportCustomPng("#fdNetworkSvg", "tcm-formula-disease-network.png"));
+  $("#exportFdGraphml")?.addEventListener("click", () => exportCustomGraphml(state.fdFullNetwork, "tcm-formula-disease-network.graphml"));
+  $("#exportFdCsv")?.addEventListener("click", () => exportCustomEdgesCsv(state.fdFullNetwork, "tcm-formula-disease-edges.csv"));
+  $("#exportFdMd")?.addEventListener("click", exportFormulaDiseaseMarkdown);
+}
+
+function sendGenesToLiveEnrichment(targetObjects, label) {
+  const genes = targetObjects.map((t) => ({
+    symbol: t.symbol,
+    name: t.name,
+    score: t.score ?? null,
+    compounds: (t.compoundIds || []).map((id) => compoundsById[id]?.name).filter(Boolean),
+    herbs: t.herbNames || []
+  })).filter((g) => g.symbol);
+  state.customEnrichGenes = { label, genes };
+  state.visualTab = "enrichment";
+  $$("#visualTabs button").forEach((b) => b.classList.toggle("active", b.dataset.tab === "enrichment"));
+  renderEnrichment();
+  $("#visuals")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  toast(`已将 ${genes.length} 个基因送入「GO / KEGG 实时」富集面板。`);
+}
+
+function renderDiseasePickerGrid(gridSelector, selectedIds, query, scope) {
+  const grid = $(gridSelector);
+  if (!grid) return;
+  const q = String(query || "").toLowerCase();
+  const pickedSet = new Set(selectedIds);
+  const rows = db.diseases
+    .filter((d) => !q || `${d.cn} ${d.name} ${d.id}`.toLowerCase().includes(q))
+    .slice(0, 120);
+  grid.innerHTML = rows.map((d) => {
+    const checked = pickedSet.has(d.id);
+    return `
+      <label class="pathway-option ${checked ? "checked" : ""}">
+        <input type="checkbox" data-dis-pick="${escapeHtml(d.id)}" data-scope="${scope}" ${checked ? "checked" : ""} />
+        <span>
+          <strong>${escapeHtml(formatDiseaseLabel(d))}</strong>
+          <br><small>关联人类靶点 ${d.bgCount || 0} 个</small>
+        </span>
+      </label>
+    `;
+  }).join("") || `<p class="hint-row">没有匹配搜索词的疾病。</p>`;
+}
+
+function getTargetsForDiseases(diseaseIds) {
+  const disSet = new Set(diseaseIds);
+  const out = [];
+  for (const t of db.targets) {
+    const matchedDis = (t.diseases || []).filter((did) => disSet.has(did));
+    if (!matchedDis.length) continue;
+    out.push({
+      ...t,
+      matchedDiseaseIds: matchedDis,
+      matchedDiseaseNames: matchedDis.map((did) => diseasesById[did]?.cn || diseasesById[did]?.name).filter(Boolean)
+    });
+  }
+  return out.sort((a, b) => b.matchedDiseaseIds.length - a.matchedDiseaseIds.length || a.symbol.localeCompare(b.symbol));
+}
+
+function enrichKeggPathwaysForTargetSet(targetList, categoryFilter = "signaling", limit = 10) {
+  const keggBgTargets = db.targets.filter((t) => (t.pathways || []).length > 0);
+  const N = Math.max(1, keggBgTargets.length);
+  const bgCountMap = new Map();
+  for (const t of keggBgTargets) {
+    for (const pid of t.pathways || []) bgCountMap.set(pid, (bgCountMap.get(pid) || 0) + 1);
+  }
+
+  const annotatedQuery = targetList.filter((t) => (t.pathways || []).length > 0);
+  const n = annotatedQuery.length;
+  const pMap = new Map();
+  for (const t of annotatedQuery) {
+    for (const pid of t.pathways || []) {
+      if (!pMap.has(pid)) pMap.set(pid, { targets: [], herbs: new Set(), diseases: new Set() });
+      const rec = pMap.get(pid);
+      rec.targets.push(t.symbol);
+      (t.herbNames || []).forEach((hn) => rec.herbs.add(hn));
+      (t.matchedDiseaseNames || []).forEach((dn) => rec.diseases.add(dn));
+    }
+  }
+
+  const all = [...pMap.entries()]
+    .map(([pid, rec]) => {
+      const p = pathwaysById[pid];
+      if (!p) return null;
+      const k = rec.targets.length;
+      const K = Math.max(k, bgCountMap.get(pid) || p.bgCount || k);
+      const pValue = hypergeomPval(k, K, n, N);
+      const expected = (n * K) / N;
+      const fold = expected > 0 ? k / expected : 0;
+      return {
+        ...p,
+        label: formatPathwayLabel(p),
+        hits: k,
+        bgCount: K,
+        fold,
+        pValue,
+        targets: rec.targets,
+        herbs: [...rec.herbs],
+        diseases: [...rec.diseases]
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.pValue - b.pValue || b.fold - a.fold || b.hits - a.hits);
+
+  let minQ = 1;
+  for (let i = all.length - 1; i >= 0; i -= 1) {
+    const q = Math.min(minQ, (all[i].pValue * all.length) / (i + 1));
+    minQ = q;
+    all[i].fdr = Math.min(1, q);
+  }
+
+  const catFiltered = all.filter((p) => pathwayMatchesCategory(p, categoryFilter));
+  const multiHit = catFiltered.filter((p) => p.hits >= 2);
+  const chosen = multiHit.length ? multiHit : (catFiltered.length ? catFiltered : all);
+  return { all, filtered: chosen, top: chosen.slice(0, limit), universeN: N, queryN: n };
+}
+
+// Generic reusable SVG network renderer for Disease Analysis & Formula-Disease Correspondence
+function renderGraphIntoSvg(svgSelector, detailSelector, networkObj, fullNetworkObj, columns, xFractions) {
+  const svg = $(svgSelector);
+  if (!svg) return;
+  const width = Math.max(820, svg.clientWidth || 920);
+  const grouped = Object.fromEntries(columns.map((type) => [type, networkObj.nodes.filter((n) => n.type === type)]));
+  const maxCol = Math.max(1, ...columns.map((c) => grouped[c].length));
+  const height = Math.max(460, maxCol * 28 + 64);
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  svg.style.height = `${height}px`;
+
+  const xMap = Object.fromEntries(columns.map((c, idx) => [c, Math.round(width * xFractions[idx])]));
+  const positions = new Map();
+  const labelMap = new Map(networkObj.nodes.map((n) => [n.key, n.data?.label || n.data?.cn || n.data?.name || n.label]));
+
+  columns.forEach((type) => {
+    const list = grouped[type];
+    const step = (height - 48) / (list.length + 1);
+    list.forEach((node, idx) => {
+      positions.set(node.key, { x: xMap[type], y: 24 + step * (idx + 1) });
+    });
+  });
+
+  const lastCol = columns[columns.length - 1];
+  const edgeMarkup = networkObj.edges.map((edge) => {
+    const a = positions.get(edge.source);
+    const b = positions.get(edge.target);
+    if (!a || !b) return "";
+    const mid = (a.x + b.x) / 2;
+    let cls = "edge";
+    let styleAttr = "";
+    let tip = `${labelMap.get(edge.source) || edge.source} → ${labelMap.get(edge.target) || edge.target}`;
+    if (edge.label === "shared_targets") {
+      cls = "edge edge-pd";
+      const sw = (1.35 + Math.min(3.5, ((Number(edge.score) || 1) - 1) * 0.95)).toFixed(2);
+      styleAttr = ` style="stroke-width:${sw}"`;
+      tip += `：共享 ${edge.score} 个交集靶点 (${(edge.sharedTargets || []).join(", ")})`;
+    } else if (edge.direct) {
+      cls = "edge edge-direct";
+      tip += "（直连共享靶点，未经过当前展示通路）";
+    } else if (edge.label === "targets" && edge.score) {
+      tip += `（置信度 ${edge.score}）`;
+    }
+    return `<path class="${cls}" data-source="${escapeHtml(edge.source)}" data-target="${escapeHtml(edge.target)}" d="M${a.x},${a.y} C${mid},${a.y} ${mid},${b.y} ${b.x},${b.y}"${styleAttr}><title>${escapeHtml(tip)}</title></path>`;
+  }).join("");
+
+  const nodeMarkup = networkObj.nodes.map((node) => {
+    const pos = positions.get(node.key);
+    const fill = nodeColor(node.type);
+    const isRightmost = node.type === lastCol;
+    const textX = isRightmost ? -12 : 12;
+    const anchor = isRightmost ? "end" : "start";
+    return `
+      <g class="node" data-key="${escapeHtml(node.key)}" transform="translate(${pos.x},${pos.y})" tabindex="0">
+        <circle r="7.5" fill="${fill}"></circle>
+        <text x="${textX}" y="4" text-anchor="${anchor}">${escapeHtml(node.label)}</text>
+      </g>
+    `;
+  }).join("");
+
+  svg.innerHTML = networkObj.nodes.length
+    ? `<g class="edges-layer">${edgeMarkup}</g><g class="nodes-layer">${nodeMarkup}</g>`
+    : `<text x="28" y="60" fill="#64706a" font-size="14">当前筛选条件下暂无可绘制的关联节点，请调整疾病选择或筛选阈值。</text>`;
+
+  const highlightLocal = (activeKey) => {
+    if (!activeKey) {
+      svg.querySelectorAll(".edge").forEach((el) => el.classList.remove("is-dim", "is-active"));
+      svg.querySelectorAll(".node").forEach((el) => el.classList.remove("is-dim", "is-selected"));
+      return;
+    }
+    const nbrs = new Set([activeKey]);
+    svg.querySelectorAll(".edge").forEach((el) => {
+      const hit = el.dataset.source === activeKey || el.dataset.target === activeKey;
+      el.classList.toggle("is-active", hit);
+      el.classList.toggle("is-dim", !hit);
+      if (hit) { nbrs.add(el.dataset.source); nbrs.add(el.dataset.target); }
+    });
+    svg.querySelectorAll(".node").forEach((el) => {
+      el.classList.toggle("is-selected", el.dataset.key === activeKey);
+      el.classList.toggle("is-dim", !nbrs.has(el.dataset.key));
+    });
+  };
+
+  svg.onclick = (event) => {
+    if (!event.target.closest(".node")) highlightLocal(null);
+  };
+
+  svg.querySelectorAll(".node").forEach((el) => {
+    const onPick = (event) => {
+      event.stopPropagation();
+      highlightLocal(el.dataset.key);
+      renderGenericNodeDetails(el.dataset.key, detailSelector, networkObj, fullNetworkObj);
+    };
+    el.addEventListener("click", onPick);
+    el.addEventListener("keydown", (event) => { if (event.key === "Enter") onPick(event); });
+  });
+}
+
+function renderGenericNodeDetails(key, detailSelector, networkObj, fullNetworkObj) {
+  const el = $(detailSelector);
+  if (!el) return;
+  const node = networkObj.nodes.find((n) => n.key === key) || fullNetworkObj.nodes.find((n) => n.key === key);
+  if (!node) return;
+  // Temporarily delegate to existing detail builder by rendering into target container
+  const prevNet = state.network;
+  const prevFull = state.fullNetwork;
+  state.network = networkObj;
+  state.fullNetwork = fullNetworkObj;
+  const mainDetail = $("#nodeDetails");
+  const savedHtml = mainDetail ? mainDetail.innerHTML : "";
+  renderNodeDetails(key);
+  const rendered = mainDetail ? mainDetail.innerHTML : "";
+  if (mainDetail && detailSelector !== "#nodeDetails") mainDetail.innerHTML = savedHtml;
+  state.network = prevNet;
+  state.fullNetwork = prevFull;
+  el.innerHTML = rendered;
+}
+
+// ============================================================================
+// Module A: Disease Analysis Renderer
+// ============================================================================
+
+function renderDiseaseAnalysis() {
+  const chipsEl = $("#matchedDiseases");
+  if (!chipsEl) return;
+
+  const selectedDis = state.diseaseSelectedIds.map((id) => diseasesById[id]).filter(Boolean);
+  chipsEl.innerHTML = [
+    ...selectedDis.map((d) => `<span class="chip">${escapeHtml(formatDiseaseLabel(d))} (${d.bgCount})</span>`),
+    ...state.diseaseMissingTerms.map((term) => `<span class="chip missing">未匹配：${escapeHtml(term)}</span>`)
+  ].join("") || `<span class="hint-row">请输入或勾选至少一种疾病。</span>`;
+
+  if (state.diseasePickerOpen) {
+    renderDiseasePickerGrid("#diseasePickerGrid", state.diseaseSelectedIds, state.diseasePickerQuery, "disease");
+  }
+
+  const disTargets = getTargetsForDiseases(state.diseaseSelectedIds);
+  const pEnrich = enrichKeggPathwaysForTargetSet(disTargets, state.diseasePathwayCat, 10);
+
+  $("#diseaseTargetsSummary").textContent = selectedDis.length
+    ? `已匹配 ${selectedDis.length} 种疾病，共关联 ${disTargets.length} 个人类 HGNC 标准化靶点（其中 ${pEnrich.queryN} 个具 KEGG 通路注释，覆盖 ${pEnrich.all.length} 条通路）。`
+    : "请先输入或勾选目标疾病。";
+
+  const shownT = disTargets.slice(0, 32);
+  $("#diseaseTargetChips").innerHTML = [
+    ...shownT.map((t) => `<span class="chip" title="关联疾病：${escapeHtml(t.matchedDiseaseNames.join("、"))}">${escapeHtml(t.symbol)}${t.matchedDiseaseIds.length > 1 ? ` ×${t.matchedDiseaseIds.length}` : ""}</span>`),
+    ...(disTargets.length > shownT.length ? [`<span class="chip missing">+${disTargets.length - shownT.length} 个其余靶点</span>`] : [])
+  ].join("") || `<span class="hint-row">暂无关联靶点。</span>`;
+
+  const maxLogP = Math.max(1, ...pEnrich.top.map((p) => log10p(p.pValue)));
+  $("#diseasePathwayBars").innerHTML = pEnrich.top.map((p) => {
+    const pct = Math.min(100, (log10p(p.pValue) / maxLogP) * 100);
+    return `
+      <div class="disease-bar pathway-bar">
+        <strong>${escapeHtml(p.kegg)} · ${escapeHtml(p.cn || p.name)}</strong>
+        <div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>
+        <span>${p.hits}/${p.bgCount} 靶点 · ${p.fold.toFixed(2)}x · p=${formatP(p.pValue)}</span>
+      </div>
+    `;
+  }).join("") || `<p class="hint-row">暂无命中 KEGG 通路。</p>`;
+
+  // Build 3-layer network: Disease -> Target -> Pathway
+  const fullNodes = [];
+  const fullEdges = [];
+  const fnSet = new Set();
+  const addF = (n) => { if (!fnSet.has(n.key)) { fnSet.add(n.key); fullNodes.push(n); } };
+
+  const targetSymMap = new Map(disTargets.map((t) => [t.id, t]));
+  selectedDis.forEach((d) => {
+    const dTargets = disTargets.filter((t) => t.matchedDiseaseIds.includes(d.id));
+    addF({
+      key: `disease:${d.id}`, id: d.id, type: "disease", label: truncateText(d.cn || d.name, 20),
+      data: { ...d, label: formatDiseaseLabel(d), diseaseOnly: true, hits: dTargets.length, targets: dTargets.map((t) => t.symbol), herbs: [] }
+    });
+  });
+  disTargets.forEach((t) => {
+    addF({ key: `target:${t.id}`, id: t.id, type: "target", label: t.symbol, data: { ...t, diseaseOnly: true, score: null, herbNames: [], compoundIds: [] } });
+    t.matchedDiseaseIds.forEach((did) => {
+      fullEdges.push({ source: `disease:${did}`, target: `target:${t.id}`, label: "disease_target", score: "" });
+    });
+  });
+  pEnrich.all.forEach((p) => {
+    addF({ key: `pathway:${p.id}`, id: p.id, type: "pathway", label: truncateText(p.cn || p.name, 18), data: { ...p, diseaseOnly: true } });
+  });
+  disTargets.forEach((t) => {
+    (t.pathways || []).forEach((pid) => {
+      if (!fnSet.has(`pathway:${pid}`)) return;
+      fullEdges.push({ source: `target:${t.id}`, target: `pathway:${pid}`, label: "enriched", score: "" });
+    });
+  });
+  state.diseaseFullNetwork = { nodes: fullNodes, edges: fullEdges };
+
+  // Core 3-layer display network (all selected diseases -> Top 22 targets -> Top 10 KEGG pathways)
+  const topPaths = pEnrich.top;
+  const topPathSet = new Set(topPaths.map((p) => p.id));
+  const rankedDisTargets = [...disTargets].sort((a, b) => {
+    const aP = (a.pathways || []).some((pid) => topPathSet.has(pid)) ? 1 : 0;
+    const bP = (b.pathways || []).some((pid) => topPathSet.has(pid)) ? 1 : 0;
+    return bP - aP || b.matchedDiseaseIds.length - a.matchedDiseaseIds.length;
+  });
+  const topT = rankedDisTargets.slice(0, 22);
+  const topTSet = new Set(topT.map((t) => t.id));
+
+  const nodes = [];
+  const edges = [];
+  const nSet = new Set();
+  const addN = (n) => { if (!nSet.has(n.key)) { nSet.add(n.key); nodes.push(n); } };
+
+  selectedDis.forEach((d) => {
+    const dTargets = disTargets.filter((t) => t.matchedDiseaseIds.includes(d.id));
+    const dSymSet = new Set(dTargets.map((t) => t.symbol));
+    const linkedPathways = topPaths
+      .map((p) => ({ id: p.id, kegg: p.kegg, label: p.cn || p.name, shared: (p.targets || []).filter((s) => dSymSet.has(s)) }))
+      .filter((x) => x.shared.length > 0)
+      .sort((a, b) => b.shared.length - a.shared.length);
+    addN({
+      key: `disease:${d.id}`, id: d.id, type: "disease", label: truncateText(d.cn || d.name, 18),
+      data: { ...d, label: formatDiseaseLabel(d), diseaseOnly: true, hits: dTargets.length, targets: dTargets.map((t) => t.symbol), herbs: [], linkedPathways }
+    });
+  });
+  topT.forEach((t) => {
+    addN({ key: `target:${t.id}`, id: t.id, type: "target", label: t.symbol, data: { ...t, diseaseOnly: true, score: null, herbNames: [], compoundIds: [] } });
+    t.matchedDiseaseIds.forEach((did) => {
+      if (nSet.has(`disease:${did}`)) edges.push({ source: `disease:${did}`, target: `target:${t.id}`, label: "disease_target", score: "" });
+    });
+  });
+  topPaths.forEach((p) => {
+    const pSet = new Set(p.targets || []);
+    const linkedDiseases = selectedDis
+      .map((d) => {
+        const dSyms = disTargets.filter((t) => t.matchedDiseaseIds.includes(d.id)).map((t) => t.symbol);
+        const shared = dSyms.filter((s) => pSet.has(s));
+        return { id: d.id, label: d.cn || d.name, shared };
+      })
+      .filter((x) => x.shared.length > 0)
+      .sort((a, b) => b.shared.length - a.shared.length);
+    addN({ key: `pathway:${p.id}`, id: p.id, type: "pathway", label: truncateText(p.cn || p.name, 18), data: { ...p, diseaseOnly: true, linkedDiseases } });
+  });
+  topT.forEach((t) => {
+    (t.pathways || []).forEach((pid) => {
+      if (topPathSet.has(pid)) edges.push({ source: `target:${t.id}`, target: `pathway:${pid}`, label: "enriched", score: "" });
+    });
+  });
+
+  state.diseaseNetwork = { nodes, edges };
+  $("#diseaseNetworkScope").textContent = `疾病映射子网（${selectedDis.length} 种疾病 → ${topT.length}/${disTargets.length} 靶点 → Top ${topPaths.length}/${pEnrich.filtered.length} KEGG 通路，${edges.length} 条边；点击任意节点查看详情与高亮链路）。`;
+  renderGraphIntoSvg("#diseaseNetworkSvg", "#diseaseNodeDetails", state.diseaseNetwork, state.diseaseFullNetwork, ["disease", "target", "pathway"], [0.04, 0.45, 0.96]);
+}
+
+// ============================================================================
+// Module B: Formula × Disease Correspondence Analysis (Venn + Focused Network)
+// ============================================================================
+
+function computeFormulaDiseaseIntersection() {
+  const formulaTargets = selectedTargets();
+  const formulaTargetMap = new Map(formulaTargets.map((t) => [t.id, t]));
+  const formulaComps = selectedCompounds();
+  const disTargets = getTargetsForDiseases(state.fdSelectedIds);
+  const disTargetMap = new Map(disTargets.map((t) => [t.id, t]));
+
+  const sharedTargets = [];
+  for (const dt of disTargets) {
+    const ft = formulaTargetMap.get(dt.id);
+    if (!ft) continue;
+    sharedTargets.push({
+      ...ft,
+      matchedDiseaseIds: dt.matchedDiseaseIds,
+      matchedDiseaseNames: dt.matchedDiseaseNames
+    });
+  }
+  sharedTargets.sort((a, b) => b.herbNames.length - a.herbNames.length || b.matchedDiseaseIds.length - a.matchedDiseaseIds.length || b.score - a.score);
+
+  const fCount = formulaTargets.length;
+  const dCount = disTargets.length;
+  const sCount = sharedTargets.length;
+  const unionCount = fCount + dCount - sCount;
+  const jaccardVal = unionCount > 0 ? sCount / unionCount : 0;
+  const diseaseCoverage = dCount > 0 ? sCount / dCount : 0;
+
+  // Exact hypergeometric overlap test over the disease-annotated target universe
+  const model = getBackgroundModel();
+  const N = Math.max(1, model.N);
+  const fAnnotated = formulaTargets.filter((t) => model.validAnnotatedTargets.has(t.id)).length;
+  const dAnnotated = disTargets.filter((t) => model.validAnnotatedTargets.has(t.id)).length;
+  const overlapP = sCount > 0 ? hypergeomPval(sCount, dAnnotated, fAnnotated, N) : 1;
+
+  // Shared KEGG pathways (enriched on the shared intersection targets!)
+  const sharedPathEnrich = enrichKeggPathwaysForTargetSet(sharedTargets, state.fdPathwayCat, 10);
+
+  // Active herbs hitting >=1 shared target
+  const sharedHerbSet = new Set(sharedTargets.flatMap((t) => t.herbNames || []));
+  const sharedHerbs = state.activeHerbs.filter((h) => sharedHerbSet.has(h.name));
+
+  // Active compounds hitting >=1 shared target
+  const sharedTargetIdSet = new Set(sharedTargets.map((t) => t.id));
+  const sharedCompounds = formulaComps
+    .map((c) => {
+      const hitT = Object.entries(c.targets || {}).filter(([tid, sc]) => sharedTargetIdSet.has(tid) && sc >= state.minConfidence);
+      return hitT.length ? { ...c, sharedTargetCount: hitT.length } : null;
+    })
+    .filter(Boolean)
+    .sort((a, b) => b.sharedTargetCount - a.sharedTargetCount || b.herbNames.length - a.herbNames.length);
+
+  return {
+    formulaTargets,
+    disTargets,
+    sharedTargets,
+    sharedHerbs,
+    sharedCompounds,
+    sharedPathEnrich,
+    stats: { fCount, dCount, sCount, fOnly: fCount - sCount, dOnly: dCount - sCount, jaccardVal, diseaseCoverage, overlapP, universeN: N }
+  };
+}
+
+function renderVennSvg(stats, formulaName, disCount) {
+  const svg = $("#fdVennSvg");
+  if (!svg) return;
+  const fLabel = truncateText(formulaName, 14);
+  const dLabel = `目标疾病 (${disCount}种)`;
+  svg.innerHTML = `
+    <rect width="520" height="270" rx="8" fill="#fafcfb"/>
+    <circle cx="195" cy="140" r="96" fill="#256d4f" fill-opacity="0.24" stroke="#256d4f" stroke-width="2.2"/>
+    <circle cx="325" cy="140" r="96" fill="#a64235" fill-opacity="0.24" stroke="#a64235" stroke-width="2.2"/>
+    <text x="155" y="30" text-anchor="middle" font-size="13" font-weight="700" fill="#174b38">${xmlEscape(fLabel)} 靶点 (${stats.fCount})</text>
+    <text x="365" y="30" text-anchor="middle" font-size="13" font-weight="700" fill="#8b3126">${xmlEscape(dLabel)} 靶点 (${stats.dCount})</text>
+    <text x="148" y="138" text-anchor="middle" font-size="24" font-weight="800" fill="#174b38">${stats.fOnly}</text>
+    <text x="148" y="158" text-anchor="middle" font-size="11" fill="#486357">处方独有</text>
+    <text x="260" y="134" text-anchor="middle" font-size="28" font-weight="800" fill="#16201b">${stats.sCount}</text>
+    <text x="260" y="156" text-anchor="middle" font-size="12" font-weight="700" fill="#16201b">交集共享靶点</text>
+    <text x="372" y="138" text-anchor="middle" font-size="24" font-weight="800" fill="#8b3126">${stats.dOnly}</text>
+    <text x="372" y="158" text-anchor="middle" font-size="11" fill="#7c4740">疾病独有</text>
+    <text x="260" y="256" text-anchor="middle" font-size="11" fill="#64706a">疾病覆盖率 ${(stats.diseaseCoverage * 100).toFixed(1)}% · Jaccard ${(stats.jaccardVal * 100).toFixed(1)}% · 超几何交集 P = ${formatP(stats.overlapP)}</text>
+  `;
+}
+
+function renderFormulaDiseaseAnalysis() {
+  const badge = $("#fdFormulaBadge");
+  if (!badge) return;
+  if (!state.fdSelectedIds.length && !state.fdCustomLocked) {
+    applyRecommendedDiseasesForFormula();
+  }
+
+  badge.textContent = activeFormulaLabel();
+  $("#fdAutoReason").textContent = state.fdAutoReason || "";
+
+  const selectedDis = state.fdSelectedIds.map((id) => diseasesById[id]).filter(Boolean);
+  $("#fdMatchedDiseases").innerHTML = [
+    ...selectedDis.map((d) => `<span class="chip">${escapeHtml(formatDiseaseLabel(d))} (${d.bgCount})</span>`),
+    ...state.fdMissingTerms.map((term) => `<span class="chip missing">未匹配：${escapeHtml(term)}</span>`)
+  ].join("") || `<span class="hint-row">请先输入或勾选目标疾病。</span>`;
+
+  if (state.fdPickerOpen) {
+    renderDiseasePickerGrid("#fdDiseasePickerGrid", state.fdSelectedIds, state.fdPickerQuery, "fd");
+  }
+
+  const res = computeFormulaDiseaseIntersection();
+  state.fdResult = res;
+  const st = res.stats;
+
+  renderVennSvg(st, activeFormulaLabel(), selectedDis.length);
+
+  $("#fdVennStats").innerHTML = `
+    <div class="venn-stat-card"><span>交集共享靶点</span><strong>${st.sCount} 个</strong></div>
+    <div class="venn-stat-card"><span>疾病靶点覆盖率</span><strong>${(st.diseaseCoverage * 100).toFixed(1)}%</strong></div>
+    <div class="venn-stat-card"><span>Jaccard 相似度</span><strong>${(st.jaccardVal * 100).toFixed(1)}%</strong></div>
+    <div class="venn-stat-card"><span>超几何交集 P 值</span><strong>${formatP(st.overlapP)}</strong></div>
+  `;
+
+  $("#fdSharedTargetSummary").textContent = `当前处方 ${res.sharedHerbs.length}/${state.activeHerbs.length} 味药命中这 ${st.sCount} 个交集靶点（关联 ${res.sharedCompounds.length} 个活性成分，覆盖 ${res.sharedPathEnrich.all.length} 条交集 KEGG 通路）。`;
+  const shownShared = res.sharedTargets.slice(0, 32);
+  $("#fdSharedTargetChips").innerHTML = [
+    ...shownShared.map((t) => `<span class="chip" title="药味：${escapeHtml(t.herbNames.join("、"))}｜疾病：${escapeHtml(t.matchedDiseaseNames.join("、"))}">${escapeHtml(t.symbol)} (${t.herbNames.length}药)</span>`),
+    ...(res.sharedTargets.length > shownShared.length ? [`<span class="chip missing">+${res.sharedTargets.length - shownShared.length} 个其余交集靶点</span>`] : [])
+  ].join("") || `<span class="hint-row">当前处方与所选疾病无交集靶点，可调整 OB/DL 或更换目标疾病。</span>`;
+
+  const topP = res.sharedPathEnrich.top;
+  const maxLogP = Math.max(1, ...topP.map((p) => log10p(p.pValue)));
+  $("#fdSharedPathwayBars").innerHTML = topP.map((p) => {
+    const pct = Math.min(100, (log10p(p.pValue) / maxLogP) * 100);
+    return `
+      <div class="disease-bar pathway-bar">
+        <strong>${escapeHtml(p.kegg)} · ${escapeHtml(p.cn || p.name)}</strong>
+        <div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>
+        <span>${p.hits}/${p.bgCount} 交集靶点 · ${p.fold.toFixed(2)}x · p=${formatP(p.pValue)}</span>
+      </div>
+    `;
+  }).join("") || `<p class="hint-row">暂无交集 KEGG 通路。</p>`;
+
+  buildAndRenderFormulaDiseaseNetwork(res, selectedDis);
+}
+
+function buildAndRenderFormulaDiseaseNetwork(res, selectedDis) {
+  const is5Col = state.fdLayout === "5col";
+  const topPaths = res.sharedPathEnrich.top;
+  const topPathSet = new Set(topPaths.map((p) => p.id));
+  const sharedTargetMap = new Map(res.sharedTargets.map((t) => [t.id, t]));
+  const sharedCompMap = new Map(res.sharedCompounds.map((c) => [c.id, c]));
+
+  // Compute disease enrichment stats for selected target diseases using full selectedDiseases() lookup
+  const fullDisStats = new Map(selectedDiseases(1).map((d) => [d.id, d]));
+
+  // Build FULL focused network for GraphML / CSV export
+  const fullNodes = [];
+  const fullEdges = [];
+  const fSet = new Set();
+  const addF = (n) => { if (!fSet.has(n.key)) { fSet.add(n.key); fullNodes.push(n); } };
+
+  res.sharedHerbs.forEach((h) => addF({ key: `herb:${h.id}`, id: h.id, type: "herb", label: h.name, data: h }));
+  res.sharedTargets.forEach((t) => addF({ key: `target:${t.id}`, id: t.id, type: "target", label: t.symbol, data: t }));
+
+  if (is5Col) {
+    res.sharedCompounds.forEach((c) => {
+      addF({ key: `compound:${c.id}`, id: c.id, type: "compound", label: c.cn || c.name, data: c });
+      c.herbNames.forEach((hn) => {
+        const h = herbByName[hn];
+        if (h && fSet.has(`herb:${h.id}`)) fullEdges.push({ source: `herb:${h.id}`, target: `compound:${c.id}`, label: "contains", score: "" });
+      });
+      Object.entries(c.targets || {}).forEach(([tid, sc]) => {
+        if (sc >= state.minConfidence && sharedTargetMap.has(tid)) {
+          fullEdges.push({ source: `compound:${c.id}`, target: `target:${tid}`, label: "targets", score: sc });
+        }
+      });
+    });
+  } else {
+    res.sharedTargets.forEach((t) => {
+      (t.herbNames || []).forEach((hn) => {
+        const h = herbByName[hn];
+        if (h && fSet.has(`herb:${h.id}`)) fullEdges.push({ source: `herb:${h.id}`, target: `target:${t.id}`, label: "herb_target", score: t.score });
+      });
+    });
+  }
+
+  res.sharedPathEnrich.filtered.forEach((p) => addF({ key: `pathway:${p.id}`, id: p.id, type: "pathway", label: p.label, data: p }));
+  selectedDis.forEach((d) => {
+    const ds = fullDisStats.get(d.id) || { ...d, label: formatDiseaseLabel(d), hits: 0, zScore: 0, fold: 0, pValue: 1, fdr: 1, targets: [], herbs: [] };
+    addF({ key: `disease:${d.id}`, id: d.id, type: "disease", label: ds.label, data: ds });
+  });
+  res.sharedTargets.forEach((t) => {
+    (t.pathways || []).forEach((pid) => {
+      if (fSet.has(`pathway:${pid}`)) fullEdges.push({ source: `target:${t.id}`, target: `pathway:${pid}`, label: "enriched", score: "" });
+    });
+  });
+  for (const p of res.sharedPathEnrich.filtered) {
+    const pSet = new Set(p.targets || []);
+    for (const d of selectedDis) {
+      const dSharedSyms = res.sharedTargets.filter((t) => t.matchedDiseaseIds.includes(d.id)).map((t) => t.symbol);
+      const shared = dSharedSyms.filter((sym) => pSet.has(sym));
+      if (shared.length) {
+        fullEdges.push({ source: `pathway:${p.id}`, target: `disease:${d.id}`, label: "shared_targets", score: shared.length, sharedTargets: shared });
+      }
+    }
+  }
+  state.fdFullNetwork = { nodes: fullNodes, edges: fullEdges };
+
+  // Build readable CORE focused subnetwork
+  const topTargets = res.sharedTargets.slice(0, 20);
+  const topTSet = new Set(topTargets.map((t) => t.id));
+  const topComps = is5Col
+    ? res.sharedCompounds
+        .filter((c) => Object.entries(c.targets || {}).some(([tid, sc]) => topTSet.has(tid) && sc >= state.minConfidence))
+        .slice(0, 14)
+    : [];
+  const topCSet = new Set(topComps.map((c) => c.id));
+
+  // Shared-target Pathway -> Disease links (v1.0.1 architecture!)
+  const pdLinks = [];
+  const pathLinkedDis = new Map();
+  const disLinkedPaths = new Map();
+  for (const p of topPaths) {
+    const pSet = new Set(p.targets || []);
+    for (const d of selectedDis) {
+      const dSharedSyms = res.sharedTargets.filter((t) => t.matchedDiseaseIds.includes(d.id)).map((t) => t.symbol);
+      const shared = dSharedSyms.filter((sym) => pSet.has(sym));
+      if (!shared.length) continue;
+      pdLinks.push({ pathway: p, disease: d, shared });
+      if (!pathLinkedDis.has(p.id)) pathLinkedDis.set(p.id, []);
+      pathLinkedDis.get(p.id).push({ id: d.id, label: d.cn || d.name, shared });
+      if (!disLinkedPaths.has(d.id)) disLinkedPaths.set(d.id, []);
+      disLinkedPaths.get(d.id).push({ id: p.id, kegg: p.kegg, label: p.cn || p.name, shared });
+    }
+  }
+  for (const arr of pathLinkedDis.values()) arr.sort((a, b) => b.shared.length - a.shared.length);
+  for (const arr of disLinkedPaths.values()) arr.sort((a, b) => b.shared.length - a.shared.length);
+
+  const nodes = [];
+  const edges = [];
+  const nSet = new Set();
+  const addN = (n) => { if (!nSet.has(n.key)) { nSet.add(n.key); nodes.push(n); } };
+
+  res.sharedHerbs.forEach((h) => addN({ key: `herb:${h.id}`, id: h.id, type: "herb", label: h.name, data: h }));
+  topTargets.forEach((t) => addN({ key: `target:${t.id}`, id: t.id, type: "target", label: t.symbol, data: t }));
+
+  if (is5Col) {
+    topComps.forEach((c) => {
+      addN({ key: `compound:${c.id}`, id: c.id, type: "compound", label: truncateText(c.cn || c.name, 18), data: c });
+      c.herbNames.forEach((hn) => {
+        const h = herbByName[hn];
+        if (h && nSet.has(`herb:${h.id}`)) edges.push({ source: `herb:${h.id}`, target: `compound:${c.id}`, label: "contains", score: "" });
+      });
+      Object.entries(c.targets || {}).forEach(([tid, sc]) => {
+        if (sc >= state.minConfidence && topTSet.has(tid)) edges.push({ source: `compound:${c.id}`, target: `target:${tid}`, label: "targets", score: sc });
+      });
+    });
+  } else {
+    topTargets.forEach((t) => {
+      (t.herbNames || []).forEach((hn) => {
+        const h = herbByName[hn];
+        if (h && nSet.has(`herb:${h.id}`)) edges.push({ source: `herb:${h.id}`, target: `target:${t.id}`, label: "herb_target", score: t.score });
+      });
+    });
+  }
+
+  topPaths.forEach((p) => {
+    addN({ key: `pathway:${p.id}`, id: p.id, type: "pathway", label: truncateText(p.cn || p.name, 16), data: { ...p, isIntersection: true, linkedDiseases: pathLinkedDis.get(p.id) || [] } });
+  });
+  topTargets.forEach((t) => {
+    (t.pathways || []).forEach((pid) => {
+      if (topPathSet.has(pid)) edges.push({ source: `target:${t.id}`, target: `pathway:${pid}`, label: "enriched", score: "" });
+    });
+  });
+
+  const linkedDisIds = new Set(pdLinks.map((x) => x.disease.id));
+  selectedDis.forEach((d) => {
+    const dShared = res.sharedTargets.filter((t) => t.matchedDiseaseIds.includes(d.id));
+    if (!dShared.length) return; // only show target diseases with >=1 intersection target in the focused network
+    const ds = fullDisStats.get(d.id) || { ...d, label: formatDiseaseLabel(d), zScore: 0, fold: 0, pValue: 1, fdr: 1 };
+    const herbs = [...new Set(dShared.flatMap((t) => t.herbNames || []))];
+    addN({
+      key: `disease:${d.id}`, id: d.id, type: "disease", label: truncateText(d.cn || d.name, 16),
+      data: { ...ds, isFocusedFormulaDisease: true, hits: dShared.length, targets: dShared.map((t) => t.symbol), herbs, linkedPathways: disLinkedPaths.get(d.id) || [] }
+    });
+  });
+
+  pdLinks.forEach(({ pathway, disease, shared }) => {
+    if (nSet.has(`disease:${disease.id}`)) {
+      edges.push({ source: `pathway:${pathway.id}`, target: `disease:${disease.id}`, label: "shared_targets", score: shared.length, sharedTargets: shared });
+    }
+  });
+
+  let fallbackCount = 0;
+  if (state.fdDirectFallback) {
+    topTargets.forEach((t) => {
+      t.matchedDiseaseIds.forEach((did) => {
+        if (linkedDisIds.has(did) || !nSet.has(`disease:${did}`)) return;
+        edges.push({ source: `target:${t.id}`, target: `disease:${did}`, label: "direct_disease", score: t.score, direct: true });
+        fallbackCount += 1;
+      });
+    });
+  }
+
+  state.fdNetwork = { nodes, edges };
+  const disShown = nodes.filter((n) => n.type === "disease").length;
+  const modeDesc = is5Col
+    ? `${res.sharedHerbs.length} 药材 → ${topComps.length}/${res.sharedCompounds.length} 成分 → ${topTargets.length}/${res.sharedTargets.length} 交集靶点 → Top ${topPaths.length} 通路 → ${disShown}/${selectedDis.length} 目标疾病`
+    : `${res.sharedHerbs.length} 药材 → ${topTargets.length}/${res.sharedTargets.length} 交集靶点 → Top ${topPaths.length} 通路 → ${disShown}/${selectedDis.length} 目标疾病`;
+  $("#fdNetworkScope").textContent = `处方-疾病聚焦网络（${modeDesc}；${pdLinks.length} 条通路↔疾病共享靶点边${fallbackCount ? ` · ${fallbackCount} 条直连虚线` : ""}；点击任意节点查看详情与高亮链路）。`;
+
+  const cols = is5Col ? ["herb", "compound", "target", "pathway", "disease"] : ["herb", "target", "pathway", "disease"];
+  const fracs = is5Col ? [0.04, 0.22, 0.46, 0.68, 0.96] : [0.04, 0.34, 0.64, 0.96];
+  renderGraphIntoSvg("#fdNetworkSvg", "#fdNodeDetails", state.fdNetwork, state.fdFullNetwork, cols, fracs);
+}
+
+// ============================================================================
+// Reusable Exports for Disease Analysis & Formula-Disease Correspondence
+// ============================================================================
+
+function buildSvgStringFromSelector(svgSelector) {
+  const svgEl = $(svgSelector);
+  const clone = svgEl.cloneNode(true);
+  const w = Math.max(820, svgEl.clientWidth || 920);
+  const h = Number(String(svgEl.style.height || "520").replace("px", "")) || 520;
+  clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+  clone.setAttribute("width", String(w));
+  clone.setAttribute("height", String(h));
+  const styles = `<style>.edge{fill:none;stroke:#b8c7bf;stroke-width:1.3;opacity:.68}.edge.edge-pd{stroke:#9b6b8e;opacity:.75}.edge.edge-direct{stroke:#c9b5b2;stroke-width:1.1;stroke-dasharray:4 4;opacity:.55}.node text{font:12px sans-serif;paint-order:stroke;stroke:#fff;stroke-width:4px;fill:#18241e}</style><rect width="100%" height="100%" fill="#ffffff"/>`;
+  clone.insertAdjacentHTML("afterbegin", styles);
+  return { xml: new XMLSerializer().serializeToString(clone), width: w, height: h };
+}
+
+function exportCustomSvg(svgSelector, filename) {
+  const { xml } = buildSvgStringFromSelector(svgSelector);
+  downloadFile(filename, xml, "image/svg+xml;charset=utf-8");
+  toast(`已导出 ${filename}。`);
+}
+
+function exportCustomPng(svgSelector, filename) {
+  const { xml, width, height } = buildSvgStringFromSelector(svgSelector);
+  const scale = 2;
+  const img = new Image();
+  const url = URL.createObjectURL(new Blob([xml], { type: "image/svg+xml;charset=utf-8" }));
+  img.onload = () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = width * scale;
+    canvas.height = height * scale;
+    const ctx = canvas.getContext("2d");
+    ctx.scale(scale, scale);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(img, 0, 0, width, height);
+    URL.revokeObjectURL(url);
+    canvas.toBlob((blob) => {
+      if (!blob) return toast("PNG 导出失败。");
+      const pngUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = pngUrl;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(pngUrl);
+      toast(`已导出 2x 高清 ${filename}。`);
+    }, "image/png");
+  };
+  img.onerror = () => { URL.revokeObjectURL(url); toast("PNG 导出失败。"); };
+  img.src = url;
+}
+
+function exportCustomEdgesCsv(netObj, filename) {
+  const nodeMap = new Map((netObj.nodes || []).map((n) => [n.key, n]));
+  const rows = [
+    ["source_key", "source_label", "target_key", "target_label", "relation", "score", "shared_targets"],
+    ...(netObj.edges || []).map((e) => [
+      e.source, nodeMap.get(e.source)?.label || e.source,
+      e.target, nodeMap.get(e.target)?.label || e.target,
+      e.label, e.score, (e.sharedTargets || []).join("|")
+    ])
+  ];
+  downloadFile(filename, rows.map((r) => r.map(csvCell).join(",")).join("\n"), "text/csv;charset=utf-8");
+  toast(`已导出 ${filename}（${(netObj.edges || []).length} 条边）。`);
+}
+
+function exportCustomGraphml(netObj, filename) {
+  const nodesXml = (netObj.nodes || []).map((n) => `    <node id="${xmlEscape(n.key)}"><data key="d_label">${xmlEscape(n.label)}</data><data key="d_type">${xmlEscape(n.type)}</data></node>`).join("\n");
+  const edgesXml = (netObj.edges || []).map((e, i) => `    <edge id="e${i + 1}" source="${xmlEscape(e.source)}" target="${xmlEscape(e.target)}"><data key="d_rel">${xmlEscape(e.label)}</data><data key="d_score">${xmlEscape(e.score)}</data><data key="d_shared">${xmlEscape((e.sharedTargets || []).join("|"))}</data></edge>`).join("\n");
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<graphml xmlns="http://graphml.graphdrawing.org/xmlns">
+  <key id="d_label" for="node" attr.name="label" attr.type="string"/>
+  <key id="d_type" for="node" attr.name="entity_type" attr.type="string"/>
+  <key id="d_rel" for="edge" attr.name="relation" attr.type="string"/>
+  <key id="d_score" for="edge" attr.name="score" attr.type="string"/>
+  <key id="d_shared" for="edge" attr.name="shared_targets" attr.type="string"/>
+  <graph id="tcm_focused_network" edgedefault="directed">
+${nodesXml}
+${edgesXml}
+  </graph>
+</graphml>`;
+  downloadFile(filename, xml, "application/xml;charset=utf-8");
+  toast(`已导出 ${filename}。`);
+}
+
+function exportDiseaseAnalysisJson() {
+  const selectedDis = state.diseaseSelectedIds.map((id) => diseasesById[id]).filter(Boolean);
+  const disTargets = getTargetsForDiseases(state.diseaseSelectedIds);
+  const pEnrich = enrichKeggPathwaysForTargetSet(disTargets, state.diseasePathwayCat, 20);
+  downloadFile("tcm-disease-analysis.json", JSON.stringify({
+    generatedAt: new Date().toISOString(),
+    version: "1.1.0",
+    diseases: selectedDis,
+    targets: disTargets,
+    keggPathways: pEnrich.filtered,
+    network: state.diseaseFullNetwork
+  }, null, 2), "application/json;charset=utf-8");
+  toast("已导出疾病分析 JSON。");
+}
+
+function exportFdVennSvg() {
+  const svgEl = $("#fdVennSvg");
+  if (!svgEl) return;
+  const clone = svgEl.cloneNode(true);
+  clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+  clone.setAttribute("width", "520");
+  clone.setAttribute("height", "270");
+  downloadFile("tcm-formula-disease-venn.svg", new XMLSerializer().serializeToString(clone), "image/svg+xml;charset=utf-8");
+  toast("已导出 Venn 图 SVG。");
+}
+
+function exportFormulaDiseaseMarkdown() {
+  const res = state.fdResult || computeFormulaDiseaseIntersection();
+  const st = res.stats;
+  const disList = state.fdSelectedIds.map((id) => formatDiseaseLabel(diseasesById[id])).filter(Boolean);
+  const lines = [
+    `# ${activeFormulaLabel()} × 目标疾病对应分析报告`,
+    "",
+    `- 生成时间：${new Date().toLocaleString("zh-CN", { hour12: false })}`,
+    `- 平台版本：TCM Insight v1.1.0`,
+    `- 筛选参数：OB ≥ ${state.minOb}% · DL ≥ ${state.minDl} · ${state.keepMarkers ? "保留药典指标成分" : "严格 ADME"} · 靶点置信度 ≥ ${state.minConfidence}`,
+    `- 限定目标疾病（${disList.length} 种）：${disList.join("、")}`,
+    "",
+    "## Venn 交集统计",
+    `- 处方靶点数：${st.fCount}（处方独有 ${st.fOnly}）`,
+    `- 目标疾病靶点数：${st.dCount}（疾病独有 ${st.dOnly}）`,
+    `- **交集共享靶点数**：**${st.sCount}**`,
+    `- 疾病靶点覆盖率：${(st.diseaseCoverage * 100).toFixed(1)}% · Jaccard 相似度：${(st.jaccardVal * 100).toFixed(1)}% · 精确超几何交集 P = ${formatP(st.overlapP)}`,
+    "",
+    "## 交集共享靶点（按处方作用药味数排序）",
+    ...res.sharedTargets.slice(0, 30).map((t) => `- **${t.symbol}**（${t.name}）：${t.herbNames.length} 味药（${t.herbNames.join("、")}）｜关联疾病：${t.matchedDiseaseNames.join("、")}｜最高置信度 ${t.score}`),
+    "",
+    "## Top 10 交集 KEGG 通路",
+    "| KEGG ID | 通路 | 分类 | 命中/背景 | 富集倍数 | 超几何 P | BH-FDR | 共享靶点 |",
+    "|---|---|---|---:|---:|---:|---:|---|",
+    ...res.sharedPathEnrich.top.map((p) => `| ${p.kegg} | ${p.label} | ${p.categoryCn || p.category} | ${p.hits}/${p.bgCount} | ${p.fold.toFixed(2)}x | ${formatP(p.pValue)} | ${formatP(p.fdr)} | ${p.targets.slice(0, 6).join(", ")} |`)
+  ];
+  downloadFile("tcm-formula-disease-report.md", lines.join("\n"), "text/markdown;charset=utf-8");
+  toast("已导出处方-疾病对应分析 Markdown 报告。");
 }
 
 document.addEventListener("DOMContentLoaded", () => {

@@ -26,6 +26,14 @@
             <span data-icon="clipboard-list"></span>
             <span>处方分析</span>
           </a>
+          <a href="#disease-analysis" class="nav-item" data-nav="disease-analysis">
+            <span data-icon="activity"></span>
+            <span>疾病分析</span>
+          </a>
+          <a href="#formula-disease" class="nav-item" data-nav="formula-disease">
+            <span data-icon="layers"></span>
+            <span>处方-疾病对应</span>
+          </a>
           <a href="#network" class="nav-item" data-nav="network">
             <span data-icon="share-2"></span>
             <span>网络药理</span>
@@ -53,7 +61,7 @@
       <main class="workspace">
         <header class="topbar">
           <div>
-            <p class="eyebrow">真实来源全量同步知识库 · v1.0.1 · TCMSP &amp; SymMap v2.0 &amp; KEGG</p>
+            <p class="eyebrow">真实来源全量同步知识库 · v1.1.0 · TCMSP &amp; SymMap v2.0 &amp; KEGG</p>
             <h2>中医药基础信息查询、处方分析和网络药理学工作台</h2>
           </div>
           <div class="run-status">
@@ -186,6 +194,200 @@
           <div class="table-panel">
             <div class="panel-title">核心药对与处方解释</div>
             <div class="pairs-grid" id="corePairs"></div>
+          </div>
+        </section>
+
+        <section id="disease-analysis" class="section-block">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">Disease Analysis</p>
+              <h3>疾病分析（多疾病靶点与 KEGG 通路映射）</h3>
+            </div>
+            <div class="control-row">
+              <select id="diseasePresetSelect" aria-label="选择常见疾病分组预设">
+                <option value="">快速填入常见疾病组…</option>
+                <option value="respiratory">呼吸/肺系（哮喘·COPD·咳嗽·肺炎链球菌感染）</option>
+                <option value="cardio">心脑血管（冠心病·动脉粥样硬化·心梗·脑卒中）</option>
+                <option value="metabolic">代谢/内分泌（2型糖尿病·胰岛素抵抗·肥胖症）</option>
+                <option value="neuro">神经/情志（失眠症·焦虑障碍·抑郁症·阿尔茨海默病）</option>
+                <option value="inflammation">炎症/免疫（类风湿关节炎·骨关节炎·炎症反应·银屑病）</option>
+                <option value="digestive">消化系统（克罗恩病·溃疡性结肠炎·消化性溃疡·腹泻）</option>
+              </select>
+              <button class="ghost-button" id="toggleDiseasePickerBtn" type="button">从全库挑选疾病</button>
+              <button class="primary-button" id="analyzeDiseaseBtn" type="button">
+                <span data-icon="activity"></span>
+                <span>分析疾病</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="split-grid">
+            <div class="tool-panel">
+              <label for="diseaseInput">目标疾病（支持输入一个或多个中/英文疾病名）</label>
+              <textarea id="diseaseInput" class="compact-textarea" spellcheck="false" placeholder="例如：支气管哮喘、慢性阻塞性肺疾病 (COPD)、咳嗽、呼吸系统疾病、肺炎链球菌感染"></textarea>
+              <div class="hint-row">
+                <span>支持中文逗号、顿号、分号、换行分隔；支持中/英文精确及模糊匹配，也可点击上方「从全库挑选疾病」勾选。</span>
+              </div>
+              <div class="chip-row" id="matchedDiseases"></div>
+              <div id="diseasePickerBox" class="pathway-picker is-hidden">
+                <div class="pathway-picker-head">
+                  <strong>从全库 402 种真实疾病中勾选</strong>
+                  <input id="diseasePickerSearch" class="pathway-picker-search" type="search" placeholder="搜索中文或英文疾病名（如：肺、哮喘、心、糖、失眠）" />
+                </div>
+                <div id="diseasePickerGrid" class="pathway-picker-grid"></div>
+              </div>
+            </div>
+
+            <div class="analysis-stack">
+              <div class="tool-panel compact-panel">
+                <div class="panel-header-inline">
+                  <div class="panel-title">疾病关联靶点汇总</div>
+                  <button class="ghost-button small-btn" id="sendDiseaseGenesBtn" type="button">送入 GO/KEGG 实时富集</button>
+                </div>
+                <p class="hint-row" id="diseaseTargetsSummary">输入疾病后自动汇总关联的人类 HGNC 靶点。</p>
+                <div class="chip-row" id="diseaseTargetChips"></div>
+              </div>
+              <div class="tool-panel compact-panel">
+                <div class="panel-header-inline">
+                  <div class="panel-title">疾病关联 KEGG 通路富集（默认 Top 10）</div>
+                  <div class="segmented small-seg" id="diseasePathwayCatTabs">
+                    <button type="button" class="active" data-dcat="signaling">信号与生理</button>
+                    <button type="button" data-dcat="all">全部</button>
+                    <button type="button" data-dcat="Metabolism">代谢</button>
+                    <button type="button" data-dcat="Human Diseases">人类疾病</button>
+                  </div>
+                </div>
+                <div id="diseasePathwayBars" class="visual-bars"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="hint-row" id="diseaseNetworkScope"></div>
+          <div class="network-layout">
+            <div class="network-panel">
+              <svg id="diseaseNetworkSvg" class="tcm-network-svg" role="img" aria-label="疾病-靶点-KEGG通路映射网络图"></svg>
+            </div>
+            <aside class="detail-panel" id="diseaseNodeDetails">
+              <div class="panel-title">节点详情</div>
+              <p>点击疾病、靶点或 KEGG 通路节点查看详细溯源与高亮上下游链路。</p>
+            </aside>
+          </div>
+          <div class="panel-footer-bar">
+            <div class="legend-row">
+              <span><i class="legend disease"></i>目标疾病</span>
+              <span><i class="legend target"></i>关联靶点</span>
+              <span><i class="legend pathway"></i>富集 KEGG 通路</span>
+            </div>
+            <div class="control-row">
+              <button class="ghost-button small-btn" id="exportDiseaseSvg" type="button">导出映射图 SVG</button>
+              <button class="ghost-button small-btn" id="exportDiseasePng" type="button">导出映射图 PNG</button>
+              <button class="ghost-button small-btn" id="exportDiseaseCsv" type="button">导出边表 CSV</button>
+              <button class="ghost-button small-btn" id="exportDiseaseJson" type="button">导出疾病分析 JSON</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="formula-disease" class="section-block">
+          <div class="section-heading">
+            <div>
+              <p class="eyebrow">Formula × Disease Correspondence</p>
+              <h3>处方-疾病对应分析（交集靶点 Venn 图与聚焦网络）</h3>
+            </div>
+            <div class="control-row network-controls">
+              <button class="ghost-button" id="fdAutoMatchBtn" type="button">按当前处方自动推荐疾病</button>
+              <button class="ghost-button" id="fdTogglePickerBtn" type="button">从全库自选疾病</button>
+              <select id="fdLayoutSelect" aria-label="处方-疾病聚焦网络列数">
+                <option value="4col">4 列聚焦（处方→共享靶点→通路→疾病）</option>
+                <option value="5col">5 列完整（处方→成分→共享靶点→通路→疾病）</option>
+              </select>
+              <label class="filter-chip checkbox-chip" title="对未经过当前 Top 交集通路的目标疾病保留浅色虚线直连到共享靶点">
+                <input id="fdDirectFallbackCheck" type="checkbox" checked />
+                <span>未连通疾病显示直连虚线</span>
+              </label>
+              <button class="primary-button" id="fdAnalyzeBtn" type="button">
+                <span data-icon="activity"></span>
+                <span>更新对应分析</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="tool-panel">
+            <div class="panel-header-inline">
+              <label for="fdDiseaseInput">当前处方限定目标疾病（<span id="fdFormulaBadge">银翘散</span>）</label>
+              <span class="hint-row inline-hint" id="fdAutoReason"></span>
+            </div>
+            <textarea id="fdDiseaseInput" class="compact-textarea short-textarea" spellcheck="false" placeholder="默认随当前处方主治自动推荐，也可直接输入或点击上方「从全库自选疾病」自由勾选"></textarea>
+            <div class="chip-row" id="fdMatchedDiseases"></div>
+            <div id="fdDiseasePickerBox" class="pathway-picker is-hidden">
+              <div class="pathway-picker-head">
+                <strong>从全库 402 种真实疾病中手动勾选目标疾病（实时联动 Venn 图与聚焦网络）</strong>
+                <input id="fdDiseasePickerSearch" class="pathway-picker-search" type="search" placeholder="搜索中文或英文疾病名" />
+              </div>
+              <div id="fdDiseasePickerGrid" class="pathway-picker-grid"></div>
+            </div>
+          </div>
+
+          <div class="split-grid">
+            <div class="tool-panel">
+              <div class="panel-title">处方靶点 ∩ 疾病靶点 Venn 图</div>
+              <div class="venn-wrap">
+                <svg id="fdVennSvg" viewBox="0 0 520 270" role="img" aria-label="处方与目标疾病靶点交集韦恩图"></svg>
+              </div>
+              <div class="venn-stats-grid" id="fdVennStats"></div>
+            </div>
+
+            <div class="analysis-stack">
+              <div class="tool-panel compact-panel">
+                <div class="panel-header-inline">
+                  <div class="panel-title">交集共享靶点（按作用药味数排序）</div>
+                  <button class="ghost-button small-btn" id="fdSendSharedGenesBtn" type="button">用交集基因跑 GO/KEGG</button>
+                </div>
+                <p class="hint-row" id="fdSharedTargetSummary"></p>
+                <div class="chip-row" id="fdSharedTargetChips"></div>
+              </div>
+              <div class="tool-panel compact-panel">
+                <div class="panel-header-inline">
+                  <div class="panel-title">交集 KEGG 通路（处方 ∩ 疾病，默认 Top 10）</div>
+                  <div class="segmented small-seg" id="fdPathwayCatTabs">
+                    <button type="button" class="active" data-fdcat="signaling">信号与生理</button>
+                    <button type="button" data-fdcat="all">全部</button>
+                    <button type="button" data-fdcat="Metabolism">代谢</button>
+                    <button type="button" data-fdcat="Human Diseases">人类疾病</button>
+                  </div>
+                </div>
+                <div id="fdSharedPathwayBars" class="visual-bars"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="hint-row" id="fdNetworkScope"></div>
+          <div class="network-layout">
+            <div class="network-panel">
+              <svg id="fdNetworkSvg" class="tcm-network-svg" role="img" aria-label="处方-共享靶点-通路-疾病聚焦网络图"></svg>
+            </div>
+            <aside class="detail-panel" id="fdNodeDetails">
+              <div class="panel-title">节点详情</div>
+              <p>点击聚焦网络中的任意节点查看溯源详情与高亮上下游链路。</p>
+            </aside>
+          </div>
+
+          <div class="panel-footer-bar">
+            <div class="legend-row">
+              <span><i class="legend herb"></i>处方药材</span>
+              <span><i class="legend compound"></i>活性成分（5列模式）</span>
+              <span><i class="legend target"></i>交集共享靶点</span>
+              <span><i class="legend pathway"></i>交集 KEGG 通路</span>
+              <span><i class="legend disease"></i>目标疾病</span>
+              <span class="legend-note">· 紫红粗线：通路↔疾病共享交集靶点串联；虚线：未经过当前通路的靶点直连疾病</span>
+            </div>
+            <div class="control-row">
+              <button class="ghost-button small-btn" id="exportFdVennSvg" type="button">导出 Venn SVG</button>
+              <button class="ghost-button small-btn" id="exportFdSvg" type="button">聚焦网络 SVG</button>
+              <button class="ghost-button small-btn" id="exportFdPng" type="button">聚焦网络 PNG</button>
+              <button class="ghost-button small-btn" id="exportFdGraphml" type="button">聚焦 GraphML</button>
+              <button class="ghost-button small-btn" id="exportFdCsv" type="button">聚焦边表 CSV</button>
+              <button class="ghost-button small-btn" id="exportFdMd" type="button">对应分析报告 MD</button>
+            </div>
           </div>
         </section>
 

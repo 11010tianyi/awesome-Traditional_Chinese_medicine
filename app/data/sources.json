@@ -3,7 +3,7 @@
     "name": "TCMSP",
     "url": "https://old.tcmsp-e.com/tcmsp.php",
     "status": "ok",
-    "coverage": "502/718 药材 · 1715 成分（已去重） · 521 靶点 · 408 疾病",
+    "coverage": "502/718 药材 · 1715 成分（已去重） · 521 靶点 · 402 疾病",
     "note": "主数据源：提供全库 502 味药材的真实 ADME 成分、实验验证/预测靶点及 TTD/DrugBank 疾病关联。"
   },
   {

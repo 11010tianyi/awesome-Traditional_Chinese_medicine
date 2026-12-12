@@ -1,8 +1,8 @@
 {
-  "version": "1.0.1",
-  "generatedAt": "2026-12-12T10:09:26.862Z",
-  "verifiedAt": "2026-12-12T10:09:26.862Z",
-  "note": "TCM Insight v1.0.0 真实全量同步快照：合并 SymMap v2.0（698 味活跃药材）与 TCMSP（502 味药材）并补齐 17 味药性归经，共 718 味药材（零「待补充」）；去重合并 TCMSP 重复 MOL_ID（32 组共合并 39 条冗余成分），保留 1715 个成分、521 个人类 HGNC 标准化靶点；接入官方 KEGG 人类通路库（336 条真实通路覆盖 463 个靶点，零伪造 p 值）与清理后的 408 种临床疾病（过滤 6 条非疾病药物分类词）。",
+  "version": "1.1.0",
+  "generatedAt": "2026-12-12T12:09:43.521Z",
+  "verifiedAt": "2026-12-12T12:09:43.521Z",
+  "note": "TCM Insight v1.1.0 真实全量同步快照：合并 SymMap v2.0（698 味活跃药材）与 TCMSP（502 味药材）并补齐 17 味药性归经，共 718 味药材（零「待补充」）；去重合并 TCMSP 重复 MOL_ID（32 组共合并 39 条冗余成分），保留 1715 个成分、521 个人类 HGNC 标准化靶点；接入官方 KEGG 人类通路库（336 条真实通路覆盖 463 个靶点，零伪造 p 值）与二次去重后的 402 种临床疾病（125 种双语对照，合并 6 组近重复词并过滤 6 条非疾病药物分类词）。",
   "targetUniverseSize": 521,
   "pathwayUniverseSize": 463,
   "diseaseUniverseSize": 199,
@@ -71,9 +71,9 @@
     {
       "source": "TCMSP",
       "entity": "diseases",
-      "matched": 408,
-      "total": 408,
-      "refreshed": 408
+      "matched": 402,
+      "total": 402,
+      "refreshed": 402
     }
   ],
   "endpoints": [
@@ -81,35 +81,35 @@
       "name": "TCMSP",
       "endpoint": "https://old.tcmsp-e.com/tcmspsearch.php",
       "ok": true,
-      "checkedAt": "2026-12-12T10:09:26.862Z",
+      "checkedAt": "2026-12-12T12:09:43.521Z",
       "note": "全量同步 502 味药材及活性成分（去重合并 32 组重复 MOL_ID）、成分-靶点（实验验证 95 分，SVM/RF 预测按百分制换算）、靶点-疾病关联。"
     },
     {
       "name": "SymMap",
       "endpoint": "http://www.symmap.org/download/",
       "ok": true,
-      "checkedAt": "2026-12-12T10:09:26.862Z",
+      "checkedAt": "2026-12-12T12:09:43.521Z",
       "note": "导入 SymMap v2.0 官方 SMHB（698 味活跃药材）、SMTT（20,965 人类 HGNC 基因标准化）及 210 味独有药材分子关联。"
     },
     {
       "name": "KEGG",
       "endpoint": "https://rest.kegg.jp/list/pathway/hsa",
       "ok": true,
-      "checkedAt": "2026-12-12T10:09:26.862Z",
+      "checkedAt": "2026-12-12T12:09:43.521Z",
       "note": "同步官方人类 KEGG 通路（373 条总库中 336 条命中本项目靶点，覆盖 463/521 个靶点）及 BRITE 官方大类分类。"
     },
     {
       "name": "HERB",
       "endpoint": "http://herb.ac.cn/chedi/api/",
       "ok": true,
-      "checkedAt": "2026-12-12T10:09:26.862Z",
+      "checkedAt": "2026-12-12T12:09:43.521Z",
       "note": "对齐 649 味药材 HERB ID。"
     },
     {
       "name": "ETCM",
       "endpoint": "http://www.tcmip.cn:18124/home/homeEsSearch/",
       "ok": true,
-      "checkedAt": "2026-12-12T10:09:26.862Z",
+      "checkedAt": "2026-12-12T12:09:43.521Z",
       "note": "保留 92 味核心药材与 44 首经典方剂精确映射。"
     }
   ],
@@ -123,7 +123,7 @@
     "targetsWithDiseases": 199,
     "pathways": 336,
     "bilingualPathways": 104,
-    "diseases": 408,
-    "bilingualDiseases": 110
+    "diseases": 402,
+    "bilingualDiseases": 125
   }
 }

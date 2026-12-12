@@ -721,10 +721,92 @@ textarea {
   background: linear-gradient(180deg, #ffffff, #f7fbf9);
 }
 
-#networkSvg {
+#networkSvg,
+.tcm-network-svg {
   display: block;
   width: 100%;
   min-height: 520px;
+}
+
+.compact-textarea {
+  min-height: 92px;
+}
+
+.short-textarea {
+  min-height: 64px;
+}
+
+.panel-header-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.panel-header-inline .panel-title,
+.panel-header-inline label {
+  margin-bottom: 0;
+}
+
+.inline-hint {
+  margin: 0;
+}
+
+.small-btn {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.small-seg button {
+  min-width: auto;
+  min-height: 28px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.venn-wrap {
+  display: grid;
+  place-items: center;
+  padding: 6px 0;
+}
+
+#fdVennSvg {
+  width: 100%;
+  max-width: 520px;
+  height: auto;
+}
+
+.venn-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.venn-stat-card {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-soft);
+  font-size: 12px;
+}
+
+.venn-stat-card strong {
+  display: block;
+  margin-top: 3px;
+  font-size: 16px;
+  color: var(--green-deep);
+}
+
+.panel-footer-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
 
 .network-controls {
