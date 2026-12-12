@@ -3,7 +3,7 @@
     "name": "TCMSP",
     "url": "https://old.tcmsp-e.com/tcmsp.php",
     "status": "ok",
-    "coverage": "502/718 药材 · 1750 活性成分 · 521 靶点 · 414 疾病",
+    "coverage": "502/718 药材 · 1715 成分（已去重） · 521 靶点 · 408 疾病",
     "note": "主数据源：提供全库 502 味药材的真实 ADME 成分、实验验证/预测靶点及 TTD/DrugBank 疾病关联。"
   },
   {
@@ -14,11 +14,18 @@
     "note": "主数据源：导入 SymMap v2.0 全库 698 味活跃药材性味归经与别名，并提供人类 HGNC 基因符号映射。"
   },
   {
+    "name": "KEGG",
+    "url": "https://www.kegg.jp/kegg/pathway.html",
+    "status": "ok",
+    "coverage": "336 条人类标准通路 · 覆盖 463/521 靶点",
+    "note": "主数据源：通过 rest.kegg.jp 同步人类官方 KEGG 通路、基因映射与 BRITE 分类，用于前端实时超几何富集。"
+  },
+  {
     "name": "HERB",
     "url": "http://herb.ac.cn/",
     "status": "ok",
     "coverage": "649/718 药材已对齐 HERB ID",
-    "note": "交叉索引来源：提供药材 HERB ID 对照与外部详情直达。"
+    "note": "交叉索引来源：提供药材 HERB ID 对照。"
   },
   {
     "name": "ETCM",

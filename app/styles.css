@@ -236,7 +236,7 @@ button svg,
 
 .sync-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -805,6 +805,75 @@ textarea {
 .sig-badge.neutral {
   color: var(--muted);
   background: #edf1ee;
+}
+
+.pathway-bar .bar-fill {
+  background: linear-gradient(90deg, #8663ba, #7252a3);
+}
+
+.pathway-picker {
+  margin: 12px 0 16px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-soft);
+}
+
+.pathway-picker-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.pathway-picker-search {
+  min-width: 240px;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.pathway-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  max-height: 260px;
+  overflow: auto;
+}
+
+.pathway-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.pathway-option.checked {
+  border-color: #9e82cc;
+  background: #f5f1fb;
+}
+
+.pathway-option input {
+  margin-top: 2px;
+}
+
+.cat-tag {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  color: #4f3a75;
+  background: #eee7f9;
 }
 
 .edge {

@@ -1,7 +1,7 @@
 # Awesome Traditional Chinese Medicine（本项目）全网高相关性项目集合
 
 > **说明**：本文档以本项目「中医药基础药物信息查询、中医药处方分析、网络药理学、知识图谱与可视化」定位为锚点，汇总高度相关的网页数据库、开源工具、处方分析项目、网络药理学流程和通用可视化/富集分析底座。  
-> **整理时间**：2026-05-16。检索范围包含公开 Web、GitHub、数据库官网、论文配套项目；已排除用户指定的 `salahalsh/NeXus`。  
+> **整理与核验时间**：初版整理于 2026-05-16；2026-12-12 随 **TCM Insight `v1.0.0`** 发版更新站点状态、接口核验结果与项目落地进度。已排除用户指定的 `salahalsh/NeXus`。  
 > **排序规则**：按 **与本项目主题的相关性得分（10 分制，高到低）** 降序排列；同分时优先「即开即用数据库/网站 → 可运行开源工具 → 论文代码/单病种流程 → 通用底座」。
 
 **相关性打分维度（综合）**
@@ -57,11 +57,11 @@
 
 | 项目 | 主要入口 | 备忘 |
 |:---|:---|:---|
-| TCMSP | https://old.tcmsp-e.com/tcmsp.php | 常见网络药理学起点；筛选 OB、DL、HL 等 ADME 指标时常用 |
+| TCMSP | https://old.tcmsp-e.com/tcmsp.php | 2026-11/12 实测 `www.tcmsp-e.com` 已改版为门户页，传统检索与三表数据需访问 `old.tcmsp-e.com`（共 502 味药材，注意原库存在部分同分子多 `MOL_ID` 冗余，本项目已去重合并） |
 | BATMAN-TCM | http://bionet.ncpsb.org.cn/batman-tcm/ | 可按中药/方剂预测靶点和通路；站点可用性需周期性核验 |
-| HERB | http://herb.ac.cn/ | 适合做药材、靶点、疾病证据对照，较适合工具站聚合查询 |
-| ETCM | http://www.tcmip.cn/ETCM/ | 中药实体信息丰富，可作药材百科和关系图谱来源 |
-| SymMap | https://www.symmap.org/ | 症状/证候映射是其特色，适合中医语义层补充 |
+| HERB | http://herb.ac.cn/ | 2026-12 实测在线（7,263 味药材，`chedi/api/` 公开 JSON 可用），适合做药材与证据对照 |
+| ETCM | http://www.tcmip.cn/ETCM/ | 2026-12 实测 ETCM 2.0 在线（2,079 味药材，`tcmip.cn:18124` 接口可用），注意个别条目拼音拼写与斜杠别名 |
+| SymMap | https://www.symmap.org/ | 2026-12 实测 v2.0 在线且官方下载页提供完整 `SMHB`（698 活跃药材）与 `SMTT`（20,965 人类基因）Excel 表，已作为本项目主底座之一 |
 | TCMID | http://www.megabionet.org/tcmid/ | 老牌综合库，注意访问稳定性和字段更新情况 |
 | TCM-ID | https://bidd.group/TCM-ID/ | 适合查药材、方剂、化合物和药理条目 |
 | TCMSID | https://tcm.scbdd.com/ | 与网络药理学分析关系强，适合纳入后续数据源候选 |
@@ -136,17 +136,17 @@
 
 ---
 
-## 与后续工具网站开发的关系
+## 与本项目工具网站（TCM Insight v1.0.0）的落地对照
 
-本项目当前选择 **awesome/资源清单** 形态，是因为全网已存在可用数据库和分析工具；现在更有价值的是建立可维护索引和选型基线。若下一步开发工具网站，推荐的 MVP 模块如下：
+本项目已从早期的 awesome 资源清单演进并正式发布了在线工具平台 **TCM Insight `v1.0.0`**（在线地址：https://11010tianyi.github.io/awesome-Traditional_Chinese_medicine/ ，详见 [开发文档](../docs/v1.0.0-开发文档.md) 与 [使用文档](../docs/用户使用文档.md)）。各模块与上述选型基线的落地进度如下：
 
-| 模块 | 功能 | 可参考资源 |
-|:---|:---|:---|
-| 统一搜索 | 药材、方剂、成分、靶点、疾病一框检索 | TCMSP、HERB、ETCM、SymMap |
-| 处方分析 | 频次、药味归经、药对、关联规则、聚类 | SinoMedMiner、PTM、GraphAI-for-TCM |
-| 网络药理学 | 成分-靶点-疾病-通路网络、PPI、GO/KEGG | TCMNP、HerbiV、TCMNPAS、STRING、Enrichr |
-| 可视化 | 关系网络、桑基图、富集气泡图、热图 | Cytoscape、NetworkX、igraph、ECharts |
-| 导出 | CSV、XLSX、GraphML、PNG/SVG、报告模板 | Cytoscape、R markdown、Quarto |
+| 模块 | 规划功能 | `v1.0.0` 落地状态 | 实际采用的数据/技术底座 |
+|:---|:---|:---|:---|
+| 统一搜索 | 药材、方剂、成分、靶点、通路、疾病一框检索 | **已落地**（718 药材 / 1,715 去重成分 / 521 靶点 / 336 KEGG 通路 / 408 疾病） | TCMSP、SymMap v2.0、KEGG、HERB、ETCM、UniProtKB |
+| 处方分析 | 药味识别、四气五味归经、核心药对、自定义方剂 | **已落地**（含合写拆词、别名匹配、药典安全警示；关联规则/多方聚类列为后续扩展） | 《中国药典》2020、经典方书、SymMap v2.0 |
+| 网络药理学 | ADME 筛选、置信度过滤、五层网络、疾病/通路富集 | **已落地**（核心子网 + 疾病特异度 Z-score + KEGG 超几何富集与自选通路 + 实时 GO/KEGG；STRING PPI 列为后续扩展） | TCMSP、SymMap v2.0、KEGG REST API、clusterProfiler / g:Profiler |
+| 可视化 | 关系网络、富集条形图/气泡图/富集网络、ADME 图 | **已落地**（SVG 核心子网、疾病与通路双语统计表、GO/KEGG 图表） | 纯前端原生 SVG / Canvas |
+| 导出 | CSV、GraphML、JSON、SVG/PNG、溯源报告 | **已落地**（全量网络边 CSV、Cytoscape GraphML、JSON、SVG、2x PNG、疾病/通路 CSV、Markdown 报告） | 浏览器端直接生成，兼容 Cytoscape / Gephi |
 
 ---
 

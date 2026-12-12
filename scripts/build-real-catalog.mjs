@@ -2,18 +2,40 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { compoundSeeds, herbSeeds, markerLinks, pathwaySeeds, targetSeeds } from "./catalog-seeds.mjs";
-import { canonicalizeDiseaseName, diseaseChineseName } from "./disease-cn-map.mjs";
+import { compoundSeeds, markerLinks, targetSeeds } from "./catalog-seeds.mjs";
+import { canonicalizeDiseaseName, diseaseChineseName, isExcludedNonDisease } from "./disease-cn-map.mjs";
+import { KEGG_CATEGORY_CN, pathwayChineseName } from "./pathway-cn-map.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dataDir = path.join(root, "app", "data");
 const bulkDir = path.join(root, "scripts", ".cache", "bulk");
+const keggDir = path.join(bulkDir, "kegg");
 const generatedAt = new Date().toISOString();
 
 const NATURES = ["大寒", "微寒", "寒", "凉", "平", "微温", "温", "大热", "热"];
 const FLAVORS = ["微苦", "微辛", "微甘", "微酸", "微咸", "微涩", "辛", "甘", "苦", "酸", "咸", "淡", "涩"];
 
-// Parse xlsx via python stdlib (zero npm deps)
+// Curated pharmacopoeia / Chinese Materia Medica supplements for the 17 herbs lacking nature in SymMap/TCMSP raw tables.
+const HERB_PROPERTY_SUPPLEMENTS = {
+  白花菜子: { nature: "温", flavors: ["苦", "辛"], meridians: ["肝", "脾"], effects: ["祛风散寒", "活血止痛"], caution: "有小毒。" },
+  粉萆薢: { nature: "平", flavors: ["苦"], meridians: ["肾", "胃"], effects: ["利湿去浊", "祛风除痹"] },
+  青葙子: { nature: "微寒", flavors: ["苦"], meridians: ["肝"], effects: ["清肝泻火", "明目退翳"] },
+  体外培育牛黄: { nature: "凉", flavors: ["甘"], meridians: ["心", "肝"], effects: ["清心豁痰", "开窍醒神", "息风定惊", "清热解毒"] },
+  滑石: { nature: "寒", flavors: ["甘", "淡"], meridians: ["膀胱", "肺", "胃"], effects: ["利尿通淋", "清热解暑", "祛湿敛疮"] },
+  颠茄草: { nature: "温", flavors: ["微苦", "辛"], meridians: ["胃", "大肠"], effects: ["解痉止痛", "抑制腺体分泌"], caution: "有毒，须严格遵医嘱限量使用。" },
+  白毛夏枯草: { nature: "寒", flavors: ["苦", "甘"], meridians: ["肺"], effects: ["清热解毒", "化痰止咳", "凉血消肿"] },
+  大皂荚: { nature: "温", flavors: ["辛", "咸"], meridians: ["肺", "大肠"], effects: ["祛痰开窍", "散结消肿"], caution: "有小毒，孕妇禁用。" },
+  贯众: { nature: "微寒", flavors: ["苦"], meridians: ["肝", "胃"], effects: ["清热解毒", "止血", "杀虫"], caution: "有小毒。" },
+  金盏菊花: { nature: "平", flavors: ["淡", "微苦"], meridians: ["肝", "肺"], effects: ["凉血止血", "清热解毒"] },
+  马兜铃: { nature: "微寒", flavors: ["苦", "微辛"], meridians: ["肺", "大肠"], effects: ["清肺降气", "止咳平喘"], caution: "有毒：含马兜铃酸，具明确肾毒性与致癌风险，临床严控/禁用。" },
+  松节: { nature: "温", flavors: ["苦"], meridians: ["肝", "肾"], effects: ["祛风除湿", "通络止痛"] },
+  天仙藤: { nature: "温", flavors: ["苦"], meridians: ["肝", "脾", "肾"], effects: ["行气活血", "利水消肿"], caution: "有毒：马兜铃科植物，含马兜铃酸肾毒性风险，临床慎用/禁用。" },
+  铁丝威灵仙: { nature: "温", flavors: ["辛", "咸"], meridians: ["膀胱"], effects: ["祛风除湿", "通络止痛"] },
+  紫苏: { nature: "温", flavors: ["辛"], meridians: ["肺", "脾"], effects: ["解表散寒", "行气和胃"] },
+  海参: { nature: "温", flavors: ["咸"], meridians: ["肾", "肺"], effects: ["补肾益精", "养血润燥"] },
+  蒿本: { nature: "温", flavors: ["辛"], meridians: ["膀胱"], effects: ["祛风散寒", "胜湿止痛"], nameAliases: ["藁本"] }
+};
+
 function readXlsxJson(xlsxPath) {
   const py = `
 import zipfile, xml.etree.ElementTree as ET, json, sys
@@ -78,7 +100,6 @@ function parseChineseProperties(propStr) {
       flavors.push(fHit);
       continue;
     }
-    // Handle combined token like "微寒" or "甘微苦"
     for (const n of NATURES) {
       if (!nature && part.includes(n)) {
         nature = n;
@@ -90,7 +111,7 @@ function parseChineseProperties(propStr) {
     }
   }
   return {
-    nature: nature || "待补充",
+    nature: nature || "",
     flavors,
     caution: cautions.length ? `${cautions.join("，")}。` : ""
   };
@@ -107,7 +128,6 @@ function parseMeridians(str) {
 
 function parseAliases(cnName, aliasStr) {
   const out = new Set();
-  // Split parenthetical alias in Chinese name, e.g. "土鳖虫（䗪虫）"
   const m = String(cnName || "").match(/^(.+?)[（(](.+?)[）)]$/);
   if (m) {
     out.add(m[1].trim());
@@ -134,18 +154,79 @@ function scoreTcmspEdge(edge) {
   return 65;
 }
 
+async function loadKeggData() {
+  const [genesRaw, gpRaw, pathsRaw, briteRaw] = await Promise.all([
+    fs.readFile(path.join(keggDir, "hsa_genes.tsv"), "utf8"),
+    fs.readFile(path.join(keggDir, "hsa_gene_pathway.tsv"), "utf8"),
+    fs.readFile(path.join(keggDir, "hsa_pathways.tsv"), "utf8"),
+    fs.readFile(path.join(keggDir, "br08901.keg"), "utf8")
+  ]);
+
+  const symToHsa = new Map();
+  const aliasToHsa = new Map();
+  for (const line of genesRaw.split("\n")) {
+    const parts = line.split("\t");
+    if (parts.length < 4) continue;
+    const hsaId = parts[0].trim();
+    const symPart = parts[3].split(";")[0];
+    const syms = symPart.split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
+    if (!syms.length) continue;
+    if (!symToHsa.has(syms[0])) symToHsa.set(syms[0], hsaId);
+    for (const s of syms.slice(1)) {
+      if (!aliasToHsa.has(s)) aliasToHsa.set(s, hsaId);
+    }
+  }
+
+  const hsaToPaths = new Map();
+  const keggPathGeneCount = new Map();
+  for (const line of gpRaw.split("\n")) {
+    const parts = line.split("\t");
+    if (parts.length < 2) continue;
+    const gid = parts[0].trim();
+    const pid = parts[1].trim().replace(/^path:/, "");
+    if (!hsaToPaths.has(gid)) hsaToPaths.set(gid, []);
+    hsaToPaths.get(gid).push(pid);
+    keggPathGeneCount.set(pid, (keggPathGeneCount.get(pid) || 0) + 1);
+  }
+
+  const pathNameMap = new Map();
+  for (const line of pathsRaw.split("\n")) {
+    const parts = line.split("\t");
+    if (parts.length < 2) continue;
+    const pid = parts[0].trim().replace(/^path:/, "");
+    const name = parts[1].trim().replace(/\s*-\s*Homo sapiens \(human\)\s*$/i, "");
+    pathNameMap.set(pid, name);
+  }
+
+  const pathCategoryMap = new Map();
+  let curA = "";
+  let curB = "";
+  for (const line of briteRaw.split("\n")) {
+    if (line.startsWith("A")) {
+      curA = line.slice(1).replace(/<\/?b>/gi, "").replace(/^\d+\s+/, "").trim();
+    } else if (line.startsWith("B")) {
+      curB = line.slice(1).replace(/<\/?b>/gi, "").replace(/^\s*\d*\s*/, "").trim();
+    } else if (line.startsWith("C")) {
+      const m = line.match(/^C\s+(\d{5})\s+/);
+      if (m) pathCategoryMap.set(`hsa${m[1]}`, { category: curA, subcategory: curB });
+    }
+  }
+
+  return { symToHsa, aliasToHsa, hsaToPaths, keggPathGeneCount, pathNameMap, pathCategoryMap };
+}
+
 async function main() {
   const existingHerbs = JSON.parse(await fs.readFile(path.join(dataDir, "herbs.json"), "utf8"));
   const existingCompounds = JSON.parse(await fs.readFile(path.join(dataDir, "compounds.json"), "utf8"));
   const existingTargets = JSON.parse(await fs.readFile(path.join(dataDir, "targets.json"), "utf8"));
-  const existingPathways = JSON.parse(await fs.readFile(path.join(dataDir, "pathways.json"), "utf8"));
   const existingFormulas = JSON.parse(await fs.readFile(path.join(dataDir, "formulas.json"), "utf8"));
 
-  console.log("Loading SymMap v2.0 SMHB & SMTT tables...");
+  console.log("Loading SymMap v2.0 SMHB & SMTT tables + KEGG official human pathways...");
   const smhbAll = readXlsxJson(path.join(bulkDir, "symmap_v2_smhb.xlsx"));
   const smhbActive = smhbAll.filter((r) => String(r.Suppress || "0").trim() !== "1" && String(r.Chinese_name || "").trim());
   const smttRows = readXlsxJson(path.join(bulkDir, "symmap_v2_smtt.xlsx"));
   const uniprotMap = JSON.parse(await fs.readFile(path.join(bulkDir, "uniprot_target_map.json"), "utf8"));
+  const kegg = await loadKeggData();
 
   // Build target symbol lookup from SMTT + UniProt
   const tcmspTidToInfo = new Map();
@@ -159,6 +240,7 @@ async function main() {
     const info = {
       symbol: sym,
       smttId,
+      ncbiId: String(r.NCBI_id || "").trim(),
       uniprot: String(r.UniProt_id || "").trim(),
       name: String(r.Protein_name || r.Gene_name || "").trim()
     };
@@ -192,6 +274,7 @@ async function main() {
       return {
         symbol: u.symbol,
         smttId: sm?.smttId || "",
+        ncbiId: sm?.ncbiId || "",
         uniprot: u.uniprot || sm?.uniprot || "",
         name: targetName
       };
@@ -206,9 +289,7 @@ async function main() {
   for (const file of tcmspFiles) {
     tcmspRecords.push(JSON.parse(await fs.readFile(path.join(tcmspDir, file), "utf8")));
   }
-  console.log(`Loaded ${tcmspRecords.length} TCMSP herb records, ${smhbActive.length} SymMap v2.0 active herbs.`);
 
-  // Index TCMSP records by Chinese name and English name
   const tcmspByCn = new Map();
   const tcmspByEn = new Map();
   for (const rec of tcmspRecords) {
@@ -218,7 +299,6 @@ async function main() {
     if (en) tcmspByEn.set(en.toLowerCase(), rec);
   }
 
-  // Index SymMap active herbs by Chinese name & alias
   const symByCn = new Map();
   const symById = new Map();
   for (const r of smhbActive) {
@@ -228,13 +308,26 @@ async function main() {
     symById.set(smhbId, { ...r, smhbId });
   }
 
-  // 2. Build unified herb catalog (preserving existing h1..h98 IDs & curated metadata!)
+  // 2. Build unified herb catalog (zero "待补充"!)
   const herbs = [];
   const herbByCn = new Map();
   const herbByAlias = new Map();
   const usedIds = new Set();
 
+  function applyHerbSupplements(h) {
+    const sup = HERB_PROPERTY_SUPPLEMENTS[h.name];
+    if (!sup) return h;
+    if (!h.nature || h.nature === "待补充") h.nature = sup.nature;
+    if (!h.flavors?.length && sup.flavors) h.flavors = sup.flavors;
+    if (!h.meridians?.length && sup.meridians) h.meridians = sup.meridians;
+    if ((!h.effects?.length || h.effects[0] === "其它") && sup.effects) h.effects = sup.effects;
+    if (!h.caution && sup.caution) h.caution = sup.caution;
+    if (sup.nameAliases) h.nameAliases = [...new Set([...(h.nameAliases || []), ...sup.nameAliases])];
+    return h;
+  }
+
   function registerHerb(h) {
+    applyHerbSupplements(h);
     herbs.push(h);
     usedIds.add(h.id);
     herbByCn.set(h.name, h);
@@ -250,7 +343,6 @@ async function main() {
     return `h${i}`;
   }
 
-  // First keep all existing 98 curated herbs (stripping bloated sourceDetails & resetting dirty compounds)
   for (const old of existingHerbs) {
     const sym = symByCn.get(old.name) || (old.externalIds?.SymMap ? symById.get(old.externalIds.SymMap) : null);
     const tcmsp = tcmspByCn.get(old.name) ||
@@ -262,9 +354,8 @@ async function main() {
       ext.SymMap = sym.smhbId;
       if (sym.HERBDB_ID && !ext.HERB) ext.HERB = sym.HERBDB_ID;
     }
-    if (tcmsp) {
-      ext.TCMSP = tcmsp.herb.herb_en_name;
-    }
+    if (tcmsp) ext.TCMSP = tcmsp.herb.herb_en_name;
+
     const sources = new Set(old.sources || []);
     if (ext.HERB) sources.add("HERB");
     if (ext.SymMap) sources.add("SymMap");
@@ -276,31 +367,29 @@ async function main() {
     if (tcmsp && tcmsp.herb.herb_cn_name !== old.name) aliases.add(tcmsp.herb.herb_cn_name);
     aliases.delete(old.name);
 
-    const clean = {
+    const parsedSym = parseChineseProperties(sym?.Properties_Chinese);
+    registerHerb({
       id: old.id,
       name: old.name,
       pinyin: old.pinyin || sym?.Pinyin_name || tcmsp?.herb.herb_pinyin || "",
       ...(sym?.Latin_name ? { latin: sym.Latin_name.split(",")[0].trim() } : {}),
       ...(sym?.Class_Chinese || tcmsp?.herb.child_cn_name ? { category: sym?.Class_Chinese || tcmsp?.herb.child_cn_name } : {}),
       ...(aliases.size ? { nameAliases: [...aliases] } : {}),
-      nature: old.nature && old.nature !== "待补充" ? old.nature : parseChineseProperties(sym?.Properties_Chinese).nature,
-      flavors: (old.flavors && old.flavors.length) ? old.flavors : parseChineseProperties(sym?.Properties_Chinese).flavors,
+      nature: (old.nature && old.nature !== "待补充") ? old.nature : parsedSym.nature,
+      flavors: (old.flavors && old.flavors.length) ? old.flavors : parsedSym.flavors,
       meridians: (old.meridians && old.meridians.length) ? old.meridians : parseMeridians(sym?.Meridians_Chinese),
       effects: (old.effects && old.effects.length) ? old.effects : (sym?.Class_Chinese ? [sym.Class_Chinese] : []),
-      ...(old.caution ? { caution: old.caution } : {}),
+      ...(old.caution || parsedSym.caution ? { caution: old.caution || parsedSym.caution } : {}),
       ...(old.notes ? { notes: old.notes } : {}),
       compounds: [],
       sources: [...sources],
       externalIds: ext
-    };
-    registerHerb(clean);
+    });
   }
 
-  // Next add all remaining SymMap v2.0 active herbs (up to 698)
   for (const sym of smhbActive) {
     const cn = String(sym.Chinese_name).trim();
     const smhbId = `SMHB${String(sym.Herb_id).padStart(5, "0")}`;
-    // Check if already covered by existing herb (exact or SymMap ID)
     const already = herbByCn.get(cn) || herbs.find((h) => h.externalIds?.SymMap === smhbId);
     if (already) continue;
 
@@ -337,7 +426,6 @@ async function main() {
     });
   }
 
-  // Next add any remaining TCMSP-only herbs not matched by name or alias
   for (const rec of tcmspRecords) {
     const cn = String(rec.herb.herb_cn_name || "").trim();
     const en = String(rec.herb.herb_en_name || "").trim();
@@ -353,7 +441,7 @@ async function main() {
       pinyin: String(rec.herb.herb_pinyin || "").trim(),
       ...(en ? { latin: en } : {}),
       ...(rec.herb.child_cn_name ? { category: String(rec.herb.child_cn_name).trim() } : {}),
-      nature: "待补充",
+      nature: "",
       flavors: [],
       meridians: [],
       effects: rec.herb.child_cn_name ? [String(rec.herb.child_cn_name).trim()] : [],
@@ -363,91 +451,111 @@ async function main() {
     });
   }
 
-  console.log(`Unified herb catalog size: ${herbs.length}`);
-
-  // 3. Collect all TCMSP molecules, targets, and diseases
-  // Preserve curated compound Chinese names & IDs (c1..c48)
+  // 3. Collect TCMSP molecules & DEDUPLICATE by canonical lowercase compound name!
   const curatedCompByMolId = new Map();
   const curatedCompByName = new Map();
   for (const c of existingCompounds) {
-    if (c.externalIds?.TCMSP) curatedCompByMolId.set(String(c.externalIds.TCMSP).trim(), c);
+    if (c.externalIds?.TCMSP) {
+      const tids = Array.isArray(c.externalIds.TCMSP) ? c.externalIds.TCMSP : [c.externalIds.TCMSP];
+      for (const t of tids) curatedCompByMolId.set(String(t).trim(), c);
+    }
     curatedCompByName.set(norm(c.name), c);
     for (const syn of c.acceptedSynonyms || []) curatedCompByName.set(norm(syn), c);
   }
+  const curatedMarkerMolIds = new Set([...curatedCompByMolId.keys()]);
+  const curatedMarkerNames = new Set([...curatedCompByName.keys()]);
 
-  // First pass: collect ALL TCMSP target->disease edges & molecule->target edges across all 502 herbs
-  const molInfoMap = new Map(); // MOL_ID -> { molId, name, ob, dl, mw, targets: Map(symbol -> maxScore) }
-  const targetMap = new Map();  // symbol -> { symbol, name, smttId, uniprot, tcmspIds: Set, drugbankIds: Set, diseases: Set }
-  const diseaseRawMap = new Map(); // canonicalName -> { name, cn, tcmspIds: Set, targets: Set }
-  const herbToMolIds = new Map(); // herb.id -> Set(MOL_ID)
+  // Canonical compound map keyed by canonical lowercase name (fixes TCMSP multi-MOL_ID duplicates!)
+  const canonicalCompMap = new Map(); // normName -> { normName, displayName, molIds: Set, molVariants: [], isCurated, targets: Map(sym -> score) }
+  const molIdToNormName = new Map();
+  const targetMap = new Map();
+  const diseaseRawMap = new Map();
+  const excludedDiseaseHits = new Set();
+  const herbToCanonComps = new Map(); // herb.id -> Set(normName)
 
-  // Map existing curated target pathways (p1..p13) & IDs (t1..t32)
   const existingTargetBySym = new Map(existingTargets.map((t) => [t.symbol, t]));
-  const curatedMarkerMolIds = new Set(existingCompounds.map((c) => c.externalIds?.TCMSP).filter(Boolean));
-  const curatedMarkerNames = new Set(existingCompounds.map((c) => norm(c.name)));
 
-  // Pass A: identify which MOL_IDs qualify (OB>=30 & DL>=0.18 OR curated marker)
   for (const rec of tcmspRecords) {
     const cn = String(rec.herb.herb_cn_name || "").trim();
     const en = String(rec.herb.herb_en_name || "").trim();
     const herb = herbByCn.get(cn) || herbByAlias.get(cn) || herbs.find((h) => norm(h.externalIds?.TCMSP) === norm(en));
     if (!herb) continue;
-    if (!herbToMolIds.has(herb.id)) herbToMolIds.set(herb.id, new Set());
+    if (!herbToCanonComps.has(herb.id)) herbToCanonComps.set(herb.id, new Set());
 
-    // Build local disease lookup by target_name
     const localT2D = new Map();
     for (const ds of rec.diseases || []) {
       const tn = String(ds.target_name || "").trim();
       const dn = canonicalizeDiseaseName(ds.disease_name);
       if (!tn || !dn) continue;
+      if (isExcludedNonDisease(dn)) {
+        excludedDiseaseHits.add(dn);
+        continue;
+      }
       if (!localT2D.has(tn)) localT2D.set(tn, []);
       localT2D.get(tn).push({ name: dn, id: String(ds.disease_ID || "").trim() });
     }
 
-    const activeLocalMols = new Set();
+    const activeLocalMolMap = new Map(); // molId -> normName
     for (const ing of rec.ingredients || []) {
       const molId = String(ing.MOL_ID || "").trim();
-      const mname = String(ing.molecule_name || "").trim();
+      let mname = String(ing.molecule_name || "").trim();
       if (!molId || !mname) continue;
+      // Map D-synephrine to Synephrine if curated marker
       const ob = Number(ing.ob);
       const dl = Number(ing.dl);
-      const isCurated = curatedMarkerMolIds.has(molId) || curatedMarkerNames.has(norm(mname));
+      const curatedHit = curatedCompByMolId.get(molId) || curatedCompByName.get(norm(mname)) || (norm(mname) === "d-synephrine" ? curatedCompByName.get("synephrine") : null);
+      const isCurated = Boolean(curatedHit) || curatedMarkerMolIds.has(molId) || curatedMarkerNames.has(norm(mname));
       const passesAdme = Number.isFinite(ob) && Number.isFinite(dl) && ob >= 30 && dl >= 0.18;
       if (!passesAdme && !isCurated) continue;
 
-      activeLocalMols.add(molId);
-      if (!molInfoMap.has(molId)) {
-        molInfoMap.set(molId, {
-          molId,
-          name: mname,
-          ob: Number.isFinite(ob) ? Math.round(ob * 10) / 10 : null,
-          dl: Number.isFinite(dl) ? Math.round(dl * 100) / 100 : null,
+      const canonName = norm(curatedHit ? curatedHit.name : mname);
+      activeLocalMolMap.set(molId, canonName);
+      molIdToNormName.set(molId, canonName);
+
+      if (!canonicalCompMap.has(canonName)) {
+        canonicalCompMap.set(canonName, {
+          normName: canonName,
+          displayName: curatedHit?.name || mname,
+          molIds: new Set(),
+          variants: new Map(), // molId -> { ob, dl, targetCount }
           isCurated,
           targets: new Map()
         });
       }
+      const entry = canonicalCompMap.get(canonName);
+      if (isCurated) entry.isCurated = true;
+      entry.molIds.add(molId);
+      if (!entry.variants.has(molId)) {
+        entry.variants.set(molId, {
+          ob: Number.isFinite(ob) ? Math.round(ob * 10) / 10 : null,
+          dl: Number.isFinite(dl) ? Math.round(dl * 100) / 100 : null,
+          targetSet: new Set()
+        });
+      }
+      herbToCanonComps.get(herb.id).add(canonName);
     }
 
-    // Attach real human targets & diseases for these qualifying molecules
     for (const edge of rec.targets || []) {
       const molId = String(edge.MOL_ID || "").trim();
-      if (!activeLocalMols.has(molId)) continue;
+      const canonName = activeLocalMolMap.get(molId);
+      if (!canonName) continue;
       const tn = String(edge.target_name || "").trim();
       const tid = String(edge.target_ID || "").trim();
       const resolved = resolveHumanTarget(tn, tid);
-      if (!resolved) continue; // skip non-human/unmapped targets
+      if (!resolved) continue;
 
       const sym = resolved.symbol;
       const score = scoreTcmspEdge(edge);
-      const mol = molInfoMap.get(molId);
-      const prev = mol.targets.get(sym) || 0;
-      if (score > prev) mol.targets.set(sym, score);
+      const compEntry = canonicalCompMap.get(canonName);
+      if (score > (compEntry.targets.get(sym) || 0)) compEntry.targets.set(sym, score);
+      compEntry.variants.get(molId)?.targetSet.add(sym);
 
       if (!targetMap.has(sym)) {
         targetMap.set(sym, {
           symbol: sym,
           name: resolved.name || tn,
           smttId: resolved.smttId,
+          ncbiId: resolved.ncbiId,
           uniprot: resolved.uniprot,
           tcmspIds: new Set(),
           drugbankIds: new Set(),
@@ -473,33 +581,18 @@ async function main() {
         dObj.targets.add(sym);
       }
     }
-
-    for (const molId of activeLocalMols) {
-      herbToMolIds.get(herb.id).add(molId);
-    }
   }
 
-  // Also add curated targetLinks from catalog-seeds.mjs (e.g. Berberine -> PRKAA1/LDLR, Ephedrine -> ADRB2)
+  // Merge curated literature targetLinks (Berberine -> PRKAA1/LDLR, Ephedrine -> ADRB2)
   const seedTargetBySym = new Map(targetSeeds.map((t) => [t.symbol, t]));
   for (const cSeed of compoundSeeds) {
     if (!cSeed.targetLinks?.length) continue;
-    const oldC = curatedCompByName.get(norm(cSeed.name));
-    const molId = oldC?.externalIds?.TCMSP;
-    if (!molId) continue;
-    if (!molInfoMap.has(molId)) {
-      molInfoMap.set(molId, {
-        molId,
-        name: cSeed.name,
-        ob: oldC.ob ?? null,
-        dl: oldC.dl ?? null,
-        isCurated: true,
-        targets: new Map()
-      });
-    }
-    const mol = molInfoMap.get(molId);
+    const canonName = norm(cSeed.name);
+    const compEntry = canonicalCompMap.get(canonName);
+    if (!compEntry) continue;
     for (const link of cSeed.targetLinks) {
       const sym = link.symbol;
-      if (!mol.targets.has(sym)) mol.targets.set(sym, link.score || 75);
+      if (!compEntry.targets.has(sym)) compEntry.targets.set(sym, link.score || 75);
       if (!targetMap.has(sym)) {
         const st = seedTargetBySym.get(sym) || existingTargetBySym.get(sym);
         const sm = symbolToSmtt.get(sym);
@@ -507,47 +600,37 @@ async function main() {
           symbol: sym,
           name: st?.name || sm?.name || sym,
           smttId: sm?.smttId || "",
+          ncbiId: sm?.ncbiId || "",
           uniprot: sm?.uniprot || "",
           tcmspIds: new Set(),
           drugbankIds: new Set(),
           diseases: new Set()
         });
       }
-      if (sym === "PRKAA1") {
-        const dn = "Type 2 diabetes mellitus";
-        targetMap.get(sym).diseases.add(dn);
-        if (!diseaseRawMap.has(dn)) diseaseRawMap.set(dn, { name: dn, cn: diseaseChineseName(dn), tcmspIds: new Set(), targets: new Set() });
-        diseaseRawMap.get(dn).targets.add(sym);
-      }
-      if (sym === "LDLR") {
-        const dn = "Coronary heart disease";
-        targetMap.get(sym).diseases.add(dn);
-        if (!diseaseRawMap.has(dn)) diseaseRawMap.set(dn, { name: dn, cn: diseaseChineseName(dn), tcmspIds: new Set(), targets: new Set() });
-        diseaseRawMap.get(dn).targets.add(sym);
-      }
-      if (sym === "ADRB2") {
-        const dn = "Asthma";
-        targetMap.get(sym).diseases.add(dn);
-        if (!diseaseRawMap.has(dn)) diseaseRawMap.set(dn, { name: dn, cn: diseaseChineseName(dn), tcmspIds: new Set(), targets: new Set() });
-        diseaseRawMap.get(dn).targets.add(sym);
+      const extraDis = { PRKAA1: "Type 2 diabetes mellitus", LDLR: "Coronary heart disease", ADRB2: "Asthma" }[sym];
+      if (extraDis) {
+        targetMap.get(sym).diseases.add(extraDis);
+        if (!diseaseRawMap.has(extraDis)) diseaseRawMap.set(extraDis, { name: extraDis, cn: diseaseChineseName(extraDis), tcmspIds: new Set(), targets: new Set() });
+        diseaseRawMap.get(extraDis).targets.add(sym);
       }
     }
   }
 
-  // Keep only compounds that either have >=1 target OR are curated pharmacopoeia markers
-  const keptMolIds = new Set();
-  for (const [molId, m] of molInfoMap.entries()) {
-    if (m.targets.size > 0 || m.isCurated) keptMolIds.add(molId);
+  // Keep compounds with >=1 target OR curated pharmacopoeia marker
+  const keptCanonNames = new Set();
+  let mergedDupGroups = 0;
+  let mergedExtraMolIds = 0;
+  for (const [canonName, entry] of canonicalCompMap.entries()) {
+    if (entry.targets.size > 0 || entry.isCurated) {
+      keptCanonNames.add(canonName);
+      if (entry.molIds.size > 1) {
+        mergedDupGroups += 1;
+        mergedExtraMolIds += entry.molIds.size - 1;
+      }
+    }
   }
 
-  // Build quick lookup for SymMap-only herbs' molecules -> keptMolIds
-  const keptByNormName = new Map();
-  for (const molId of keptMolIds) {
-    const m = molInfoMap.get(molId);
-    keptByNormName.set(norm(m.name), molId);
-  }
-
-  // Attach SymMap-only herbs' molecules from scripts/.cache/bulk/symmap_mols/
+  // Attach SymMap-only herbs' molecules onto canonical compounds
   const symMolDir = path.join(bulkDir, "symmap_mols");
   let symLinkedHerbs = 0;
   try {
@@ -556,22 +639,68 @@ async function main() {
       const rec = JSON.parse(await fs.readFile(path.join(symMolDir, file), "utf8"));
       const herb = herbs.find((h) => h.externalIds?.SymMap === rec.smhb_id);
       if (!herb) continue;
-      if (!herbToMolIds.has(herb.id)) herbToMolIds.set(herb.id, new Set());
-      const set = herbToMolIds.get(herb.id);
+      if (!herbToCanonComps.has(herb.id)) herbToCanonComps.set(herb.id, new Set());
+      const set = herbToCanonComps.get(herb.id);
       const before = set.size;
       for (const m of rec.mols || []) {
         const tid = String(m.TCMSP_id || "").trim();
-        const hit = (tid && keptMolIds.has(tid) ? tid : null) || keptByNormName.get(norm(m.Molecule_name));
+        const byTid = tid ? molIdToNormName.get(tid) : null;
+        const byName = norm(m.Molecule_name);
+        const hit = (byTid && keptCanonNames.has(byTid) ? byTid : null) || (keptCanonNames.has(byName) ? byName : null);
         if (hit) set.add(hit);
       }
       if (set.size > before) symLinkedHerbs += 1;
     }
   } catch (e) {
-    console.warn("symmap_mols read warning:", e.message);
+    console.warn("symmap_mols warning:", e.message);
   }
-  console.log(`SymMap-only herbs enriched with active compounds: ${symLinkedHerbs}`);
 
-  // 4. Finalize Diseases (sorted by target count desc)
+  // 4. Finalize REAL OFFICIAL KEGG PATHWAYS (replacing ALL 13 old MVP/fake-score pathways!)
+  const pathwayTargetsMap = new Map(); // keggId -> Set(symbol)
+  const targetKeggPaths = new Map();   // symbol -> string[] (keggIds)
+  for (const [sym, tObj] of targetMap.entries()) {
+    const uSym = sym.toUpperCase();
+    const hsaId =
+      (tObj.ncbiId && /^\d+$/.test(tObj.ncbiId) && kegg.hsaToPaths.has(`hsa:${tObj.ncbiId}`) ? `hsa:${tObj.ncbiId}` : null) ||
+      kegg.symToHsa.get(uSym) ||
+      kegg.aliasToHsa.get(uSym);
+    const kpids = hsaId ? [...new Set(kegg.hsaToPaths.get(hsaId) || [])] : [];
+    targetKeggPaths.set(sym, kpids);
+    for (const kpid of kpids) {
+      if (!pathwayTargetsMap.has(kpid)) pathwayTargetsMap.set(kpid, new Set());
+      pathwayTargetsMap.get(kpid).add(sym);
+    }
+  }
+
+  const pathwayEntries = [...pathwayTargetsMap.entries()]
+    .map(([keggId, symSet]) => {
+      const name = kegg.pathNameMap.get(keggId) || keggId;
+      const cn = pathwayChineseName(keggId);
+      const cat = kegg.pathCategoryMap.get(keggId) || { category: "Other", subcategory: "" };
+      return {
+        kegg: keggId,
+        name,
+        cn: cn || name,
+        bilingual: Boolean(cn),
+        category: cat.category,
+        categoryCn: KEGG_CATEGORY_CN[cat.category] || cat.category,
+        subcategory: cat.subcategory,
+        bgCount: symSet.size,
+        keggTotal: kegg.keggPathGeneCount.get(keggId) || symSet.size,
+        url: `https://www.kegg.jp/pathway/${keggId}`
+      };
+    })
+    .sort((a, b) => b.bgCount - a.bgCount || a.kegg.localeCompare(b.kegg));
+
+  const pathways = [];
+  const pathwayIdByKegg = new Map();
+  pathwayEntries.forEach((p, idx) => {
+    const id = `p${idx + 1}`;
+    pathwayIdByKegg.set(p.kegg, id);
+    pathways.push({ id, ...p });
+  });
+
+  // 5. Finalize Diseases (cleaned of non-disease TTD classes!)
   const diseaseEntries = [...diseaseRawMap.values()]
     .filter((d) => d.targets.size > 0)
     .sort((a, b) => b.targets.size - a.targets.size || a.name.localeCompare(b.name));
@@ -591,12 +720,10 @@ async function main() {
     });
   });
 
-  // 5. Finalize Targets (preserving t1..t32 IDs where symbol matches!)
+  // 6. Finalize Targets (with full official KEGG pathways + cleaned diseases!)
   const targets = [];
   const targetIdBySym = new Map();
   const usedTargetIds = new Set();
-
-  // First reserve existing target IDs for matched symbols
   for (const oldT of existingTargets) {
     if (targetMap.has(oldT.symbol)) {
       usedTargetIds.add(oldT.id);
@@ -616,7 +743,8 @@ async function main() {
   for (const [sym, tObj] of [...targetMap.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
     const id = allocTargetId(sym);
     const oldT = existingTargetBySym.get(sym);
-    const disIds = [...tObj.diseases].map((dn) => diseaseIdByName.get(dn)).filter(Boolean);
+    const pIds = (targetKeggPaths.get(sym) || []).map((kpid) => pathwayIdByKegg.get(kpid)).filter(Boolean);
+    const dIds = [...tObj.diseases].map((dn) => diseaseIdByName.get(dn)).filter(Boolean);
     const ext = {};
     if (oldT?.externalIds?.HERB) ext.HERB = oldT.externalIds.HERB;
     if (tObj.smttId || oldT?.externalIds?.SymMap) ext.SymMap = tObj.smttId || oldT.externalIds.SymMap;
@@ -628,75 +756,73 @@ async function main() {
       id,
       symbol: sym,
       name: tObj.name || oldT?.name || sym,
-      pathways: oldT?.pathways || [],
-      diseases: disIds,
+      pathways: pIds,
+      diseases: dIds,
       externalIds: ext
     });
   }
   targets.sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1)));
 
-  // 6. Finalize Compounds (preserving c1..c48 IDs where matched!)
+  // 7. Finalize Deduplicated Compounds
   const compounds = [];
-  const compIdByMolId = new Map();
+  const compIdByCanon = new Map();
   const usedCompIds = new Set();
 
-  // First reserve c1..c48 (matching by TCMSP MOL_ID OR normalized compound name!)
-  const keptByNorm = new Map();
-  for (const molId of keptMolIds) {
-    const m = molInfoMap.get(molId);
-    const nk = norm(m.name);
-    if (!keptByNorm.has(nk)) keptByNorm.set(nk, molId);
-  }
   for (const oldC of existingCompounds) {
-    let molId = oldC.externalIds?.TCMSP;
-    if (!molId || !keptMolIds.has(molId)) {
-      molId = keptByNorm.get(norm(oldC.name)) ||
-        (oldC.acceptedSynonyms || []).map((s) => keptByNorm.get(norm(s))).find(Boolean);
-    }
-    if (molId && keptMolIds.has(molId) && !compIdByMolId.has(molId)) {
+    const cnKey = norm(oldC.name);
+    if (keptCanonNames.has(cnKey) && !compIdByCanon.has(cnKey)) {
       usedCompIds.add(oldC.id);
-      compIdByMolId.set(molId, oldC.id);
+      compIdByCanon.set(cnKey, oldC.id);
     }
   }
   let nextCIdx = 1;
-  function allocCompId(molId) {
-    if (compIdByMolId.has(molId)) return compIdByMolId.get(molId);
+  function allocCompId(canonName) {
+    if (compIdByCanon.has(canonName)) return compIdByCanon.get(canonName);
     while (usedCompIds.has(`c${nextCIdx}`)) nextCIdx += 1;
     const id = `c${nextCIdx}`;
     usedCompIds.add(id);
-    compIdByMolId.set(molId, id);
+    compIdByCanon.set(canonName, id);
     return id;
   }
 
-  for (const molId of [...keptMolIds].sort()) {
-    const m = molInfoMap.get(molId);
-    const oldC = curatedCompByMolId.get(molId) || curatedCompByName.get(norm(m.name));
-    const id = allocCompId(molId);
+  for (const canonName of [...keptCanonNames].sort()) {
+    const entry = canonicalCompMap.get(canonName);
+    const oldC = curatedCompByName.get(canonName);
+    const id = allocCompId(canonName);
+
+    // Choose representative OB/DL from the variant with most targets (tie-break: highest OB)
+    const variants = [...entry.variants.entries()].sort(
+      (a, b) => b[1].targetSet.size - a[1].targetSet.size || (b[1].ob ?? -1) - (a[1].ob ?? -1)
+    );
+    const primary = variants[0]?.[1] || {};
     const targetScores = {};
-    for (const [sym, score] of m.targets.entries()) {
+    for (const [sym, sc] of entry.targets.entries()) {
       const tid = targetIdBySym.get(sym);
-      if (tid) targetScores[tid] = score;
+      if (tid) targetScores[tid] = sc;
     }
-    const ext = { TCMSP: molId };
+
+    const molIds = [...entry.molIds].sort();
+    const ext = { TCMSP: molIds.length === 1 ? molIds[0] : molIds };
     if (oldC?.externalIds?.HERB) ext.HERB = oldC.externalIds.HERB;
     if (oldC?.externalIds?.SymMap) ext.SymMap = oldC.externalIds.SymMap;
 
     compounds.push({
       id,
-      name: oldC?.name || m.name,
-      cn: oldC?.cn || m.name,
-      ob: m.ob ?? oldC?.ob ?? null,
-      dl: m.dl ?? oldC?.dl ?? null,
-      ...(m.isCurated ? { marker: true } : {}),
+      name: oldC?.name || entry.displayName,
+      cn: oldC?.cn || entry.displayName,
+      ob: primary.ob ?? oldC?.ob ?? null,
+      dl: primary.dl ?? oldC?.dl ?? null,
+      ...(entry.isCurated ? { marker: true } : {}),
       targets: targetScores,
       externalIds: ext
     });
   }
 
-  // Also ensure any curated marker compound NOT found in TCMSP (rare) is preserved cleanly
-  const compByNameLower = new Map(compounds.map((c) => [norm(c.name), c]));
+  // Keep rare curated pharmacopoeia markers absent from TCMSP (e.g., Ginsenoside Rg1, Astragaloside IV) honestly without fake targets
+  const compByCanon = new Map(compounds.map((c) => [norm(c.name), c]));
   for (const oldC of existingCompounds) {
-    if (!compByNameLower.has(norm(oldC.name))) {
+    const ck = norm(oldC.name);
+    if (!compByCanon.has(ck)) {
       let id = oldC.id;
       if (usedCompIds.has(id)) {
         while (usedCompIds.has(`c${nextCIdx}`)) nextCIdx += 1;
@@ -714,17 +840,18 @@ async function main() {
         externalIds: oldC.externalIds || {}
       };
       compounds.push(entry);
-      compByNameLower.set(norm(entry.name), entry);
+      compByCanon.set(ck, entry);
+      compIdByCanon.set(ck, id);
     }
   }
   compounds.sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1)));
 
-  // 7. Attach real compound IDs onto every herb (+ curated pharmacopoeia markerLinks)
+  // 8. Link deduplicated compound IDs onto every herb
   for (const h of herbs) {
-    const molSet = herbToMolIds.get(h.id) || new Set();
+    const canonSet = herbToCanonComps.get(h.id) || new Set();
     const cids = [];
-    for (const molId of molSet) {
-      const cid = compIdByMolId.get(molId);
+    for (const ck of canonSet) {
+      const cid = compIdByCanon.get(ck);
       if (cid) cids.push(cid);
     }
     h.compounds = [...new Set(cids)].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
@@ -734,35 +861,45 @@ async function main() {
     const h = herbByCn.get(link.herb);
     if (!h) continue;
     for (const cname of link.compounds) {
-      const c = compByNameLower.get(norm(cname));
+      const c = compByCanon.get(norm(cname));
       if (c && !h.compounds.includes(c.id)) h.compounds.push(c.id);
     }
   }
 
-  // 8. Build updated sources.json and sync-status.json
+  // 9. Build sources.json & sync-status.json
   const countExt = (rows, key) => rows.filter((r) => {
     const v = r.externalIds?.[key];
     return Array.isArray(v) ? v.length > 0 : Boolean(v);
   }).length;
 
   const herbsWithCompounds = herbs.filter((h) => h.compounds.length > 0).length;
+  const targetsWithPathways = targets.filter((t) => t.pathways.length > 0).length;
   const targetsWithDiseases = targets.filter((t) => t.diseases.length > 0).length;
+  const bilingualPathways = pathways.filter((p) => p.bilingual).length;
   const bilingualDiseases = diseases.filter((d) => d.bilingual).length;
 
   const syncStatus = {
+    version: "1.0.0",
     generatedAt,
     verifiedAt: generatedAt,
-    note: `真实可用版全量同步快照：合并 SymMap v2.0（698 味活跃药材）与 TCMSP（502 味药材）并保留经典方剂药材，共 ${herbs.length} 味药材；活性成分按 OB≥30% 且 DL≥0.18 筛选并保留药典代表成分，共 ${compounds.length} 个成分、${targets.length} 个人类 HGNC 标准化靶点、${diseases.length} 种临床疾病（其中 ${bilingualDiseases} 种高频疾病已配中英双语）。`,
+    note: `TCM Insight v1.0.0 真实全量同步快照：合并 SymMap v2.0（698 味活跃药材）与 TCMSP（502 味药材）并补齐 17 味药性归经，共 ${herbs.length} 味药材（零「待补充」）；去重合并 TCMSP 重复 MOL_ID（${mergedDupGroups} 组共合并 ${mergedExtraMolIds} 条冗余成分），保留 ${compounds.length} 个成分、${targets.length} 个人类 HGNC 标准化靶点；接入官方 KEGG 人类通路库（${pathways.length} 条真实通路覆盖 ${targetsWithPathways} 个靶点，零伪造 p 值）与清理后的 ${diseases.length} 种临床疾病（过滤 ${excludedDiseaseHits.size} 条非疾病药物分类词）。`,
     targetUniverseSize: targets.length,
+    pathwayUniverseSize: targetsWithPathways,
+    diseaseUniverseSize: targetsWithDiseases,
+    deduplication: {
+      mergedCompoundGroups: mergedDupGroups,
+      mergedExtraMolIds,
+      excludedNonDiseases: [...excludedDiseaseHits].sort()
+    },
     summary: [
       { source: "TCMSP", entity: "herbs", matched: countExt(herbs, "TCMSP"), total: herbs.length, refreshed: countExt(herbs, "TCMSP") },
       { source: "SymMap", entity: "herbs", matched: countExt(herbs, "SymMap"), total: herbs.length, refreshed: countExt(herbs, "SymMap") },
+      { source: "KEGG", entity: "pathways", matched: pathways.length, total: pathways.length, refreshed: pathways.length },
+      { source: "KEGG", entity: "targets", matched: targetsWithPathways, total: targets.length, refreshed: targetsWithPathways },
       { source: "HERB", entity: "herbs", matched: countExt(herbs, "HERB"), total: herbs.length, refreshed: countExt(herbs, "HERB") },
       { source: "ETCM", entity: "herbs", matched: countExt(herbs, "ETCM"), total: herbs.length, refreshed: 0 },
       { source: "TCMSP", entity: "compounds", matched: countExt(compounds, "TCMSP"), total: compounds.length, refreshed: compounds.length },
-      { source: "SymMap", entity: "targets", matched: countExt(targets, "SymMap"), total: targets.length, refreshed: countExt(targets, "SymMap") },
-      { source: "TCMSP", entity: "diseases", matched: diseases.length, total: diseases.length, refreshed: diseases.length },
-      { source: "Classic texts", entity: "formulas", matched: existingFormulas.length, total: existingFormulas.length, refreshed: 0 }
+      { source: "TCMSP", entity: "diseases", matched: diseases.length, total: diseases.length, refreshed: diseases.length }
     ],
     endpoints: [
       {
@@ -770,28 +907,35 @@ async function main() {
         endpoint: "https://old.tcmsp-e.com/tcmspsearch.php",
         ok: true,
         checkedAt: generatedAt,
-        note: `全量同步 502 味药材及活性成分（OB≥30%, DL≥0.18）、成分-靶点（实验验证记 95 分，SVM/RF 预测按百分制换算）、靶点-疾病真实关联。`
+        note: `全量同步 502 味药材及活性成分（去重合并 ${mergedDupGroups} 组重复 MOL_ID）、成分-靶点（实验验证 95 分，SVM/RF 预测按百分制换算）、靶点-疾病关联。`
       },
       {
         name: "SymMap",
         endpoint: "http://www.symmap.org/download/",
         ok: true,
         checkedAt: generatedAt,
-        note: `导入 SymMap v2.0 官方 SMHB（698 味活跃药材性味归经/别名/分类）、SMTT（20,965 基因符号标准化）及 210 味独有药材分子关联。`
+        note: `导入 SymMap v2.0 官方 SMHB（698 味活跃药材）、SMTT（20,965 人类 HGNC 基因标准化）及 210 味独有药材分子关联。`
+      },
+      {
+        name: "KEGG",
+        endpoint: "https://rest.kegg.jp/list/pathway/hsa",
+        ok: true,
+        checkedAt: generatedAt,
+        note: `同步官方人类 KEGG 通路（373 条总库中 ${pathways.length} 条命中本项目靶点，覆盖 ${targetsWithPathways}/${targets.length} 个靶点）及 BRITE 官方大类分类。`
       },
       {
         name: "HERB",
         endpoint: "http://herb.ac.cn/chedi/api/",
         ok: true,
         checkedAt: generatedAt,
-        note: `通过 HERB 接口及 SymMap v2.0 交叉映射对齐 ${countExt(herbs, "HERB")} 味药材 HERB ID。`
+        note: `对齐 ${countExt(herbs, "HERB")} 味药材 HERB ID。`
       },
       {
         name: "ETCM",
         endpoint: "http://www.tcmip.cn:18124/home/homeEsSearch/",
         ok: true,
         checkedAt: generatedAt,
-        note: `保留已校验的 ${countExt(herbs, "ETCM")} 味核心药材与 ${countExt(existingFormulas, "ETCM")} 首经典方剂 ETCM 精确映射。`
+        note: `保留 ${countExt(herbs, "ETCM")} 味核心药材与 ${countExt(existingFormulas, "ETCM")} 首经典方剂精确映射。`
       }
     ],
     counts: {
@@ -800,8 +944,10 @@ async function main() {
       herbsWithCompounds,
       compounds: compounds.length,
       targets: targets.length,
+      targetsWithPathways,
       targetsWithDiseases,
-      pathways: existingPathways.length,
+      pathways: pathways.length,
+      bilingualPathways,
       diseases: diseases.length,
       bilingualDiseases
     }
@@ -812,7 +958,7 @@ async function main() {
       name: "TCMSP",
       url: "https://old.tcmsp-e.com/tcmsp.php",
       status: "ok",
-      coverage: `${countExt(herbs, "TCMSP")}/${herbs.length} 药材 · ${compounds.length} 活性成分 · ${targets.length} 靶点 · ${diseases.length} 疾病`,
+      coverage: `${countExt(herbs, "TCMSP")}/${herbs.length} 药材 · ${compounds.length} 成分（已去重） · ${targets.length} 靶点 · ${diseases.length} 疾病`,
       note: "主数据源：提供全库 502 味药材的真实 ADME 成分、实验验证/预测靶点及 TTD/DrugBank 疾病关联。"
     },
     {
@@ -823,11 +969,18 @@ async function main() {
       note: "主数据源：导入 SymMap v2.0 全库 698 味活跃药材性味归经与别名，并提供人类 HGNC 基因符号映射。"
     },
     {
+      name: "KEGG",
+      url: "https://www.kegg.jp/kegg/pathway.html",
+      status: "ok",
+      coverage: `${pathways.length} 条人类标准通路 · 覆盖 ${targetsWithPathways}/${targets.length} 靶点`,
+      note: "主数据源：通过 rest.kegg.jp 同步人类官方 KEGG 通路、基因映射与 BRITE 分类，用于前端实时超几何富集。"
+    },
+    {
       name: "HERB",
       url: "http://herb.ac.cn/",
       status: "ok",
       coverage: `${countExt(herbs, "HERB")}/${herbs.length} 药材已对齐 HERB ID`,
-      note: "交叉索引来源：提供药材 HERB ID 对照与外部详情直达。"
+      note: "交叉索引来源：提供药材 HERB ID 对照。"
     },
     {
       name: "ETCM",
@@ -838,17 +991,18 @@ async function main() {
     }
   ];
 
-  // Write compact JSON (1-line per record or compact stringify to keep repo & download tiny!)
   await fs.writeFile(path.join(dataDir, "herbs.json"), JSON.stringify(herbs));
   await fs.writeFile(path.join(dataDir, "compounds.json"), JSON.stringify(compounds));
   await fs.writeFile(path.join(dataDir, "targets.json"), JSON.stringify(targets));
+  await fs.writeFile(path.join(dataDir, "pathways.json"), JSON.stringify(pathways));
   await fs.writeFile(path.join(dataDir, "diseases.json"), JSON.stringify(diseases));
   await fs.writeFile(path.join(dataDir, "sources.json"), `${JSON.stringify(sources, null, 2)}\n`);
   await fs.writeFile(path.join(dataDir, "sync-status.json"), `${JSON.stringify(syncStatus, null, 2)}\n`);
 
-  console.log("=== BUILD COMPLETE ===");
+  console.log("=== BUILD v1.0.0 COMPLETE ===");
   console.log(JSON.stringify(syncStatus.counts, null, 2));
-  for (const f of ["herbs.json", "compounds.json", "targets.json", "diseases.json"]) {
+  console.log("Dedup:", syncStatus.deduplication);
+  for (const f of ["herbs.json", "compounds.json", "targets.json", "pathways.json", "diseases.json"]) {
     const st = await fs.stat(path.join(dataDir, f));
     console.log(`  ${f}: ${(st.size / 1024).toFixed(1)} KB`);
   }

@@ -37,6 +37,13 @@ const state = {
   visualTab: "diseases",
   diseaseSortMode: "specificity",
   diseaseMinHits: 2,
+  pathwayCategory: "signaling",
+  pathwaySignificance: "p005",
+  pathwayMinHits: 2,
+  pathwayLimit: 10,
+  customPathwayIds: [],
+  pathwayPickerOpen: false,
+  pathwayPickerQuery: "",
   enrichmentPlot: "go-bar",
   enrichmentBackend: null,
   enrichmentJob: null,
@@ -157,6 +164,7 @@ function getBackgroundModel() {
   const compHerbCnt = new Map();
   const targetHerbCnt = new Map();
   const validAnnotatedTargets = new Set();
+  const keggAnnotatedTargets = new Set();
   const herbTargetSet = new Map();
 
   for (const h of activeBgHerbs) {
@@ -170,6 +178,7 @@ function getBackgroundModel() {
         if (sc >= state.minConfidence && targetsById[tid]) {
           tSet.add(tid);
           if ((targetsById[tid].diseases || []).length > 0) validAnnotatedTargets.add(tid);
+          if ((targetsById[tid].pathways || []).length > 0) keggAnnotatedTargets.add(tid);
         }
       }
     }
@@ -181,6 +190,13 @@ function getBackgroundModel() {
   for (const tid of validAnnotatedTargets) {
     for (const did of targetsById[tid].diseases || []) {
       disBgCount.set(did, (disBgCount.get(did) || 0) + 1);
+    }
+  }
+
+  const pathBgCount = new Map();
+  for (const tid of keggAnnotatedTargets) {
+    for (const pid of targetsById[tid].pathways || []) {
+      pathBgCount.set(pid, (pathBgCount.get(pid) || 0) + 1);
     }
   }
 
@@ -233,6 +249,9 @@ function getBackgroundModel() {
     bgHerbCount: activeBgHerbs.length,
     N: validAnnotatedTargets.size,
     validAnnotatedTargets,
+    keggN: keggAnnotatedTargets.size,
+    keggAnnotatedTargets,
+    pathBgCount,
     herbTargetSet,
     herbDisWeight,
     disBgStats
@@ -390,21 +409,81 @@ function bindEvents() {
       return;
     }
     const disBtn = event.target.closest("[data-disease-action]");
-    if (!disBtn) return;
-    const action = disBtn.dataset.diseaseAction;
-    if (action === "sort") {
-      state.diseaseSortMode = disBtn.dataset.mode;
-      buildNetwork();
-      renderNetwork();
-      renderDiseaseVisual();
-    } else if (action === "min-hits") {
-      state.diseaseMinHits = Number(disBtn.dataset.hits) || 1;
-      buildNetwork();
-      renderNetwork();
-      renderDiseaseVisual();
-    } else if (action === "export-csv") {
-      exportDiseasesCsv();
+    if (disBtn) {
+      const action = disBtn.dataset.diseaseAction;
+      if (action === "sort") {
+        state.diseaseSortMode = disBtn.dataset.mode;
+        buildNetwork();
+        renderNetwork();
+        renderDiseaseVisual();
+      } else if (action === "min-hits") {
+        state.diseaseMinHits = Number(disBtn.dataset.hits) || 1;
+        buildNetwork();
+        renderNetwork();
+        renderDiseaseVisual();
+      } else if (action === "export-csv") {
+        exportDiseasesCsv();
+      }
+      return;
     }
+    const pBtn = event.target.closest("[data-pathway-action]");
+    if (pBtn) {
+      const action = pBtn.dataset.pathwayAction;
+      if (action === "category") {
+        state.pathwayCategory = pBtn.dataset.cat;
+        buildNetwork();
+        renderNetwork();
+        renderMetrics();
+        renderPathwayVisual();
+      } else if (action === "sig") {
+        state.pathwaySignificance = pBtn.dataset.sig;
+        buildNetwork();
+        renderNetwork();
+        renderMetrics();
+        renderPathwayVisual();
+      } else if (action === "min-hits") {
+        state.pathwayMinHits = Number(pBtn.dataset.hits) || 2;
+        buildNetwork();
+        renderNetwork();
+        renderMetrics();
+        renderPathwayVisual();
+      } else if (action === "toggle-picker") {
+        state.pathwayPickerOpen = !state.pathwayPickerOpen;
+        renderPathwayVisual();
+      } else if (action === "reset-custom") {
+        state.customPathwayIds = [];
+        buildNetwork();
+        renderNetwork();
+        renderMetrics();
+        renderPathwayVisual();
+        toast("已恢复默认 Top 10 富集通路。");
+      } else if (action === "export-csv") {
+        exportPathwaysCsv();
+      }
+    }
+  });
+
+  $("#visualPanel").addEventListener("change", (event) => {
+    const chk = event.target.closest("[data-pathway-pick]");
+    if (!chk) return;
+    const pid = chk.dataset.pathwayPick;
+    if (chk.checked) {
+      if (!state.customPathwayIds.includes(pid)) state.customPathwayIds.push(pid);
+    } else {
+      state.customPathwayIds = state.customPathwayIds.filter((id) => id !== pid);
+    }
+    buildNetwork();
+    renderNetwork();
+    renderMetrics();
+    renderPathwayVisual();
+  });
+
+  $("#visualPanel").addEventListener("input", (event) => {
+    const input = event.target.closest("#pathwayPickerSearch");
+    if (!input) return;
+    state.pathwayPickerQuery = input.value.trim();
+    const grid = $("#pathwayPickerGrid");
+    if (grid) grid.innerHTML = renderPathwayPickerOptions(selectedPathwaysEnriched().allMatched);
   });
 
   $("#exportCsv").addEventListener("click", exportEdgesCsv);
@@ -466,6 +545,7 @@ function loadFormula(formulaId) {
   if (!formula) return;
   state.formulaId = formula.id;
   state.isCustomInput = false;
+  state.customPathwayIds = [];
   $("#formulaSelect").value = formula.id;
   $("#prescriptionInput").value = formula.herbs.map((name) => `${name} 10g`).join("、");
   analyzePrescription();
@@ -640,17 +720,89 @@ function selectedTargets() {
   );
 }
 
-function selectedPathways() {
-  const counts = new Map();
-  selectedTargets().forEach((target) => {
-    (target.pathways || []).forEach((pid) => {
-      counts.set(pid, (counts.get(pid) || 0) + 1);
-    });
-  });
-  return [...counts.entries()]
-    .map(([id, hitCount]) => (pathwaysById[id] ? { ...pathwaysById[id], hitCount } : null))
+function formatPathwayLabel(pathway) {
+  if (!pathway) return "";
+  return pathway.bilingual && pathway.cn && pathway.cn !== pathway.name
+    ? `${pathway.cn} (${pathway.name})`
+    : pathway.name;
+}
+
+function pathwayMatchesCategory(pathway, filterCat) {
+  if (filterCat === "all") return true;
+  if (filterCat === "signaling") {
+    return ["Environmental Information Processing", "Organismal Systems", "Cellular Processes"].includes(pathway.category);
+  }
+  return pathway.category === filterCat;
+}
+
+function selectedPathwaysEnriched() {
+  const model = getBackgroundModel();
+  const targets = selectedTargets();
+  const annotatedTargets = targets.filter((t) => model.keggAnnotatedTargets.has(t.id));
+  const n = annotatedTargets.length;
+  const N = Math.max(1, model.keggN);
+
+  const pMap = new Map();
+  for (const t of annotatedTargets) {
+    for (const pid of t.pathways || []) {
+      if (!pMap.has(pid)) pMap.set(pid, { targets: [], herbs: new Set() });
+      const rec = pMap.get(pid);
+      rec.targets.push(t.symbol);
+      t.herbNames.forEach((hn) => rec.herbs.add(hn));
+    }
+  }
+
+  const allMatched = [...pMap.entries()]
+    .map(([pid, rec]) => {
+      const p = pathwaysById[pid];
+      if (!p) return null;
+      const k = rec.targets.length;
+      const K = Math.max(k, model.pathBgCount.get(pid) || p.bgCount || k);
+      const pValue = hypergeomPval(k, K, n, N);
+      const expected = (n * K) / N;
+      const fold = expected > 0 ? k / expected : 0;
+      return {
+        ...p,
+        label: formatPathwayLabel(p),
+        hits: k,
+        hitCount: k,
+        bgCount: K,
+        fold,
+        pValue,
+        targets: rec.targets,
+        herbs: [...rec.herbs]
+      };
+    })
     .filter(Boolean)
-    .sort((a, b) => b.hitCount - a.hitCount);
+    .sort((a, b) => a.pValue - b.pValue || b.fold - a.fold || b.hits - a.hits);
+
+  let minQ = 1;
+  for (let i = allMatched.length - 1; i >= 0; i -= 1) {
+    const q = Math.min(minQ, (allMatched[i].pValue * allMatched.length) / (i + 1));
+    minQ = q;
+    allMatched[i].fdr = Math.min(1, q);
+  }
+
+  let filtered = allMatched.filter(
+    (p) => pathwayMatchesCategory(p, state.pathwayCategory) && p.hits >= state.pathwayMinHits
+  );
+  if (state.pathwaySignificance === "p005") {
+    const sig = filtered.filter((p) => p.pValue < 0.05);
+    if (sig.length) filtered = sig;
+  } else if (state.pathwaySignificance === "fdr005") {
+    const sig = filtered.filter((p) => p.fdr < 0.05);
+    if (sig.length) filtered = sig;
+  }
+
+  const matchedById = new Map(allMatched.map((p) => [p.id, p]));
+  const customPicked = state.customPathwayIds.map((id) => matchedById.get(id)).filter(Boolean);
+  const activeDisplay = customPicked.length ? customPicked : filtered.slice(0, state.pathwayLimit);
+
+  return { allMatched, filtered, activeDisplay, universeN: N, queryN: n, isCustom: customPicked.length > 0 };
+}
+
+function selectedPathways() {
+  return selectedPathwaysEnriched().activeDisplay;
 }
 
 function formatDiseaseLabel(disease) {
@@ -741,13 +893,13 @@ function renderMetrics() {
   const compounds = selectedCompounds();
   const targets = selectedTargets();
   const diseases = selectedDiseases();
-  const pathways = selectedPathways();
+  const pInfo = selectedPathwaysEnriched();
   const sigDiseases = diseases.filter((d) => d.zScore >= 1.5 || d.pValue < 0.05).length;
 
   $("#metricHerbs").textContent = state.activeHerbs.length;
   $("#metricCompounds").textContent = compounds.length;
   $("#metricTargets").textContent = targets.length;
-  $("#metricPathways").textContent = `${sigDiseases || diseases.length} / ${pathways.length}`;
+  $("#metricPathways").textContent = `${sigDiseases || diseases.length} / ${pInfo.filtered.length}`;
   $("#activeSummary").textContent = `当前处方：${activeFormulaLabel()}`;
 }
 
@@ -806,10 +958,10 @@ function buildSearchIndex() {
   const pathways = db.pathways.map((item) => ({
     type: "pathway",
     id: item.id,
-    title: item.cn,
-    subtitle: item.name,
-    tags: [item.kegg || "KEGG"],
-    text: [item.cn, item.name, item.kegg].filter(Boolean).join(" ").toLowerCase()
+    title: formatPathwayLabel(item),
+    subtitle: `${item.kegg} · ${item.categoryCn || item.category} · 覆盖靶点 ${item.bgCount}/${item.keggTotal}`,
+    tags: [item.kegg, item.categoryCn || item.category].filter(Boolean),
+    text: [item.cn, item.name, item.kegg, item.category, item.categoryCn, item.subcategory].filter(Boolean).join(" ").toLowerCase()
   }));
 
   const diseases = db.diseases.map((item) => ({
@@ -827,7 +979,7 @@ function buildSearchIndex() {
 
 function renderSyncStatus() {
   const syncStatus = db.syncStatus || {};
-  const sourceNames = ["TCMSP", "SymMap", "HERB", "ETCM"];
+  const sourceNames = ["TCMSP", "SymMap", "KEGG", "HERB", "ETCM"];
   const rows = syncStatus.summary || [];
   const generatedAt = syncStatus.generatedAt ? new Date(syncStatus.generatedAt).toLocaleString("zh-CN", { hour12: false }) : "尚未同步";
   $("#syncStatus").innerHTML = sourceNames.map((source) => {
@@ -845,7 +997,7 @@ function renderSyncStatus() {
 }
 
 function entityName(entity) {
-  return { formulas: "方剂", herbs: "药材", compounds: "成分", targets: "靶点", diseases: "疾病" }[entity] || entity;
+  return { formulas: "方剂", herbs: "药材", compounds: "成分", targets: "靶点", pathways: "通路", diseases: "疾病" }[entity] || entity;
 }
 
 function renderSearchResults() {
@@ -999,7 +1151,8 @@ function buildNetwork() {
   const compSet = new Set(comps.map((c) => c.id));
   const targets = selectedTargets();
   const targetSet = new Set(targets.map((t) => t.id));
-  const pathways = selectedPathways();
+  const pInfo = selectedPathwaysEnriched();
+  const pathways = pInfo.activeDisplay;
   const diseases = selectedDiseases();
 
   state.activeHerbs.forEach((herb) => {
@@ -1041,18 +1194,17 @@ function buildNetwork() {
 
   // 2. Build readable CORE SUBNETWORK for SVG/PNG visualization
   const limits = state.networkDensity === "expanded"
-    ? { compounds: 24, targets: 28, pathways: 13, diseases: 18 }
-    : { compounds: 14, targets: 18, pathways: 10, diseases: 12 };
+    ? { compounds: 24, targets: 28, diseases: 18 }
+    : { compounds: 14, targets: 18, diseases: 12 };
 
   const topDiseases = diseases.slice(0, limits.diseases);
   const topDisSet = new Set(topDiseases.map((d) => d.id));
-  const topPathways = pathways.slice(0, limits.pathways);
+  const topPathways = pathways;
   const topPathSet = new Set(topPathways.map((p) => p.id));
 
-  // Prefer targets connected to Top enriched diseases or pathways, ranked by herb count
   const rankedTargets = [...targets].sort((a, b) => {
-    const aLinked = (a.diseases || []).some((id) => topDisSet.has(id)) ? 1 : 0;
-    const bLinked = (b.diseases || []).some((id) => topDisSet.has(id)) ? 1 : 0;
+    const aLinked = ((a.diseases || []).some((id) => topDisSet.has(id)) ? 1 : 0) + ((a.pathways || []).some((id) => topPathSet.has(id)) ? 1 : 0);
+    const bLinked = ((b.diseases || []).some((id) => topDisSet.has(id)) ? 1 : 0) + ((b.pathways || []).some((id) => topPathSet.has(id)) ? 1 : 0);
     return bLinked - aLinked || b.herbNames.length - a.herbNames.length || b.compoundIds.length - a.compoundIds.length;
   });
   const topTargets = rankedTargets.slice(0, limits.targets);
@@ -1095,12 +1247,13 @@ function buildNetwork() {
     });
   });
 
+  const pathByIdLocal = new Map(pInfo.allMatched.map((p) => [p.id, p]));
   topTargets.forEach((t) => {
     (t.pathways || []).forEach((pid) => {
       if (!topPathSet.has(pid)) return;
-      const p = pathwaysById[pid];
-      addNode({ key: `pathway:${pid}`, id: pid, type: "pathway", label: truncateText(p.cn, 14), data: p });
-      edges.push({ source: `target:${t.id}`, target: `pathway:${pid}`, label: "enriched", score: "" });
+      const p = pathByIdLocal.get(pid) || pathwaysById[pid];
+      addNode({ key: `pathway:${pid}`, id: pid, type: "pathway", label: truncateText(p.cn || p.name, 16), data: p });
+      edges.push({ source: `target:${t.id}`, target: `pathway:${pid}`, label: "enriched", score: p.pValue != null ? formatP(p.pValue) : "" });
     });
     (t.diseases || []).forEach((did) => {
       if (!topDisSet.has(did)) return;
@@ -1114,7 +1267,8 @@ function buildNetwork() {
 
   const scopeEl = $("#networkScopeNote");
   if (scopeEl) {
-    scopeEl.textContent = `当前画布展示核心子网（${state.activeHerbs.length} 药材 · ${topComps.length}/${comps.length} 成分 · ${topTargets.length}/${targets.length} 靶点 · ${topPathways.length} 通路 · ${topDiseases.length}/${diseases.length} 富集疾病）；完整网络共 ${fullNodes.length} 个节点、${fullEdges.length} 条边，可下方一键导出全量 CSV / GraphML。`;
+    const pMode = pInfo.isCustom ? `已自选 ${topPathways.length} 条通路` : `默认 Top ${topPathways.length}/${pInfo.filtered.length} 通路`;
+    scopeEl.textContent = `当前画布展示核心子网（${state.activeHerbs.length} 药材 · ${topComps.length}/${comps.length} 成分 · ${topTargets.length}/${targets.length} 靶点 · ${pMode} · ${topDiseases.length}/${diseases.length} 富集疾病）；完整网络共 ${fullNodes.length} 个节点、${fullEdges.length} 条边，可在「KEGG 通路」栏自由勾选通路或下方导出全量 CSV / GraphML。`;
   }
 }
 
@@ -1215,6 +1369,10 @@ function renderNodeDetails(key) {
     fold: "富集倍数",
     hits: "命中靶点数",
     bgCount: "背景靶点数",
+    kegg: "KEGG ID",
+    categoryCn: "KEGG 官方大类",
+    subcategory: "KEGG 子类",
+    keggTotal: "KEGG 全人类基因数",
     herbs: "主要贡献药味",
     targets: "命中靶点",
     externalIds: "外部数据库 ID"
@@ -1251,9 +1409,124 @@ function nodeTypeName(type) {
 
 function renderVisualPanel() {
   if (state.visualTab === "diseases") renderDiseaseVisual();
+  else if (state.visualTab === "pathways") renderPathwayVisual();
   else if (state.visualTab === "enrichment") renderEnrichment();
   else if (state.visualTab === "compounds") renderCompoundVisual();
   else if (state.visualTab === "evidence") renderEvidenceVisual();
+}
+
+function renderPathwayPickerOptions(allMatched) {
+  const q = state.pathwayPickerQuery.toLowerCase();
+  const list = allMatched.filter((p) => !q || `${p.kegg} ${p.cn} ${p.name} ${p.categoryCn}`.toLowerCase().includes(q));
+  const pickedSet = new Set(state.customPathwayIds);
+  return list.slice(0, 120).map((p) => {
+    const checked = pickedSet.has(p.id);
+    return `
+      <label class="pathway-option ${checked ? "checked" : ""}">
+        <input type="checkbox" data-pathway-pick="${escapeHtml(p.id)}" ${checked ? "checked" : ""} />
+        <span>
+          <strong>${escapeHtml(p.kegg)}</strong> ${escapeHtml(p.cn || p.name)}
+          <span class="cat-tag">${escapeHtml(p.categoryCn || p.category)}</span>
+          <br><small>${p.hits}/${p.bgCount} 靶点 · p=${formatP(p.pValue)} · ${p.fold.toFixed(2)}x</small>
+        </span>
+      </label>
+    `;
+  }).join("") || `<p class="hint-row">没有匹配搜索词的通路。</p>`;
+}
+
+function renderPathwayVisual() {
+  const info = selectedPathwaysEnriched();
+  const shown = info.activeDisplay;
+  const maxLogP = Math.max(1, ...shown.map((p) => log10p(p.pValue)));
+
+  $("#visualPanel").innerHTML = `
+    <div class="disease-toolbar">
+      <div class="segmented" aria-label="KEGG 官方大类筛选">
+        ${[
+          ["signaling", "信号与生理（推荐）"],
+          ["all", "全部大类"],
+          ["Metabolism", "物质代谢"],
+          ["Human Diseases", "人类疾病"]
+        ].map(([cat, label]) => `<button type="button" data-pathway-action="category" data-cat="${cat}" class="${state.pathwayCategory === cat ? "active" : ""}">${label}</button>`).join("")}
+      </div>
+      <div class="control-row">
+        <div class="segmented" aria-label="显著性阈值">
+          ${[
+            ["p005", "P < 0.05"],
+            ["fdr005", "FDR < 0.05"],
+            ["all", "全部命中"]
+          ].map(([sig, label]) => `<button type="button" data-pathway-action="sig" data-sig="${sig}" class="${state.pathwaySignificance === sig ? "active" : ""}">${label}</button>`).join("")}
+        </div>
+        <div class="segmented" aria-label="最少命中靶点数">
+          ${[2, 3, 5].map((h) => `<button type="button" data-pathway-action="min-hits" data-hits="${h}" class="${state.pathwayMinHits === h ? "active" : ""}">靶点 ≥ ${h}</button>`).join("")}
+        </div>
+      </div>
+    </div>
+    <div class="disease-toolbar">
+      <div class="control-row">
+        <button type="button" class="primary-button" data-pathway-action="toggle-picker">
+          ${state.pathwayPickerOpen ? "收起自主挑选列表" : `自主挑选通路（当前：${info.isCustom ? `已自选 ${shown.length} 条` : `默认 Top ${shown.length}`}）`}
+        </button>
+        ${info.isCustom ? `<button type="button" class="ghost-button" data-pathway-action="reset-custom">恢复默认 Top 10</button>` : ""}
+      </div>
+      <button type="button" class="ghost-button" data-pathway-action="export-csv">导出 KEGG 通路富集 CSV</button>
+    </div>
+    <p class="hint-row">基于官方 KEGG 人类全库（${db.pathways.length} 条标准 hsa 通路、${info.universeN} 个 KEGG 注释靶点背景，当前处方命中 ${info.queryN} 个靶点、${info.allMatched.length} 条通路，筛选后 ${info.filtered.length} 条）。默认展示最显著 Top 10 并同步显示于网络图第 4 列；你也可以点击「自主挑选通路」自由勾选任意通路。</p>
+    ${state.pathwayPickerOpen ? `
+      <div class="pathway-picker">
+        <div class="pathway-picker-head">
+          <strong>从当前处方命中的 ${info.allMatched.length} 条 KEGG 通路中自主挑选（勾选后立即同步到图表与网络图）</strong>
+          <input id="pathwayPickerSearch" class="pathway-picker-search" type="search" value="${escapeHtml(state.pathwayPickerQuery)}" placeholder="搜索 KEGG ID、中文或英文通路名" />
+        </div>
+        <div id="pathwayPickerGrid" class="pathway-picker-grid">${renderPathwayPickerOptions(info.allMatched)}</div>
+      </div>
+    ` : ""}
+    <div class="visual-bars">
+      ${shown.map((row) => {
+        const val = log10p(row.pValue);
+        const pct = Math.min(100, (val / maxLogP) * 100);
+        return `
+          <div class="disease-bar pathway-bar">
+            <strong>${escapeHtml(row.kegg)} · ${escapeHtml(row.cn || row.name)}</strong>
+            <div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>
+            <span>${row.hits}/${row.bgCount} 靶点 · ${row.fold.toFixed(2)}x · p=${formatP(row.pValue)}</span>
+          </div>
+        `;
+      }).join("") || "<p class='hint-row'>当前筛选条件下未命中通路，可切换大类或放宽显著性阈值。</p>"}
+    </div>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>KEGG ID</th>
+            <th>通路名称（高频中英对照）</th>
+            <th>官方分类</th>
+            <th>命中/背景</th>
+            <th>富集倍数</th>
+            <th>超几何 P</th>
+            <th>BH-FDR</th>
+            <th>主要贡献药味</th>
+            <th>核心靶点</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${shown.map((row) => `
+            <tr>
+              <td><a href="${escapeHtml(row.url)}" target="_blank" rel="noreferrer">${escapeHtml(row.kegg)}</a></td>
+              <td><strong>${escapeHtml(row.label)}</strong></td>
+              <td><span class="cat-tag">${escapeHtml(row.categoryCn || row.category)}</span></td>
+              <td>${row.hits}/${row.bgCount}</td>
+              <td>${row.fold.toFixed(2)}x</td>
+              <td>${formatP(row.pValue)}</td>
+              <td>${formatP(row.fdr)}</td>
+              <td>${escapeHtml(row.herbs.slice(0, 4).join("、"))}${row.herbs.length > 4 ? ` 等${row.herbs.length}味` : ""}</td>
+              <td>${escapeHtml(row.targets.slice(0, 6).join(", "))}${row.targets.length > 6 ? "…" : ""}</td>
+            </tr>
+          `).join("") || `<tr><td colspan="9">当前筛选条件下没有命中通路。</td></tr>`}
+        </tbody>
+      </table>
+    </div>
+  `;
 }
 
 function renderDiseaseVisual() {
@@ -1324,8 +1597,6 @@ function renderDiseaseVisual() {
 }
 
 function renderEnrichment() {
-  const rows = selectedPathways();
-  const max = Math.max(1, ...rows.map((row) => row.hitCount));
   const input = enrichmentInput();
   const job = state.enrichmentJob;
   const stale = job?.status === "done" && job.signature !== input.signature;
@@ -1335,30 +1606,17 @@ function renderEnrichment() {
   $("#visualPanel").innerHTML = `
     <div class="enrichment-layout">
       <section class="enrichment-run">
-        <div class="panel-title">GO / KEGG 实时富集分析</div>
-        <p class="hint-row">${escapeHtml(enrichmentBackendText())} 默认物种为人类 Homo sapiens，输入当前处方按多药共靶频次排序的标准化 HGNC 基因符号（共 ${input.genes.length} 个，置信度 ≥ ${state.minConfidence}）。</p>
+        <div class="panel-title">GO / KEGG 实时富集分析（全人类基因组背景）</div>
+        <p class="hint-row">${escapeHtml(enrichmentBackendText())} 默认物种为人类 Homo sapiens，输入当前处方按多药共靶频次排序的标准化 HGNC 基因符号（共 ${input.genes.length} 个，置信度 ≥ ${state.minConfidence}）。本地 KEGG 超几何富集与自选通路请直接查看「KEGG 通路」标签页。</p>
         <div class="gene-chip-row">
           ${shownGenes.map((gene) => `<span class="chip">${escapeHtml(gene.symbol)}</span>`).join("") || "<span class='hint-row'>当前没有可提交的靶点基因。</span>"}
           ${extraGenes > 0 ? `<span class="chip missing">+${extraGenes} 个其余靶点（提交时一并纳入）</span>` : ""}
         </div>
         <div class="enrichment-actions">
-          <button class="primary-button" data-enrich-action="run" ${input.genes.length < 2 || job?.status === "running" ? "disabled" : ""}>${job?.status === "running" ? "正在分析…" : "运行 GO/KEGG 富集分析"}</button>
+          <button class="primary-button" data-enrich-action="run" ${input.genes.length < 2 || job?.status === "running" ? "disabled" : ""}>${job?.status === "running" ? "正在分析…" : "运行 GO/KEGG 实时富集"}</button>
           <span class="hint-row">将提交 ${input.genes.length} 个人类 HGNC 基因。</span>
         </div>
         ${renderEnrichmentResult(job, stale)}
-      </section>
-      <section>
-        <div class="panel-title">内置经典通路命中概览</div>
-        <p class="hint-row">当前靶点落到内置 ${db.pathways.length} 条经典炎症/代谢/心血管 KEGG 通路上的计数；完整统计学富集请点击上方 GO/KEGG 分析。</p>
-        <div class="visual-bars">
-          ${rows.map((row) => `
-            <div class="wide-bar">
-              <strong>${escapeHtml(row.cn || row.name)}</strong>
-              <div class="bar-track"><div class="bar-fill" style="width:${(row.hitCount / max) * 100}%"></div></div>
-              <span>${row.hitCount} 个靶点${row.kegg ? ` · ${escapeHtml(row.kegg)}` : ""}</span>
-            </div>
-          `).join("") || "<p class='hint-row'>当前处方未命中内置经典通路。</p>"}
-        </div>
       </section>
     </div>
   `;
@@ -1770,6 +2028,19 @@ function downloadFile(filename, content, type) {
   URL.revokeObjectURL(url);
 }
 
+function exportPathwaysCsv() {
+  const info = selectedPathwaysEnriched();
+  const rows = [
+    ["pathway_id", "kegg_id", "cn", "name", "category", "hits", "bg_targets", "kegg_total", "fold_enrichment", "p_value", "fdr", "herbs", "targets"],
+    ...info.filtered.map((p) => [
+      p.id, p.kegg, p.cn, p.name, p.categoryCn || p.category, p.hits, p.bgCount, p.keggTotal,
+      p.fold.toFixed(3), p.pValue, p.fdr, p.herbs.join("|"), p.targets.join("|")
+    ])
+  ];
+  downloadFile("tcm-kegg-pathways.csv", rows.map((r) => r.map(csvCell).join(",")).join("\n"), "text/csv;charset=utf-8");
+  toast(`已导出 KEGG 通路富集 CSV（${info.filtered.length} 条）。`);
+}
+
 function exportDiseasesCsv() {
   const rows = [
     ["disease_id", "cn", "name", "hits", "bg_targets", "specificity_z", "fold_enrichment", "p_value", "fdr", "herbs", "targets"],
@@ -1899,18 +2170,25 @@ function exportPng() {
 
 function exportMarkdown() {
   const diseases = selectedDiseases();
+  const pInfo = selectedPathwaysEnriched();
   const targets = selectedTargets();
   const compounds = selectedCompounds();
   const lines = [
     `# ${activeFormulaLabel()} 网络药理学分析报告`,
     "",
     `- 生成时间：${new Date().toLocaleString("zh-CN", { hour12: false })}`,
-    `- 数据底座：TCMSP (502 药材) ∪ SymMap v2.0 (698 药材) · 共 ${db.herbs.length} 味药材、${db.compounds.length} 活性成分、${db.targets.length} 人类靶点、${db.diseases.length} 种疾病`,
+    `- 平台版本：TCM Insight v1.0.0`,
+    `- 数据底座：TCMSP (502 药材) ∪ SymMap v2.0 (698 药材) + 官方 KEGG 人类通路 (${db.pathways.length} 条) · 共 ${db.herbs.length} 味药材、${db.compounds.length} 去重成分、${db.targets.length} 人类靶点、${db.diseases.length} 种疾病`,
     `- 筛选参数：OB ≥ ${state.minOb}% · DL ≥ ${state.minDl} · ${state.keepMarkers ? "保留药典指标成分" : "严格 ADME"} · 靶点置信度 ≥ ${state.minConfidence}`,
-    `- 汇总指标：药味 ${state.activeHerbs.length} 味 · 候选活性成分 ${compounds.length} 个 · 标准化靶点 ${targets.length} 个 · 命中疾病 ${diseases.length} 种`,
+    `- 汇总指标：药味 ${state.activeHerbs.length} 味 · 候选活性成分 ${compounds.length} 个 · 标准化靶点 ${targets.length} 个 · 命中通路 ${pInfo.filtered.length} 条 · 命中疾病 ${diseases.length} 种`,
     "",
     "## 处方药材与性味归经",
     ...state.activeHerbs.map((herb) => `- **${herb.name}**：${herb.nature}，${(herb.flavors || []).join("/") || "—"}，归 ${(herb.meridians || []).join("、") || "—"} 经；${(herb.effects || []).join("、") || "—"}${herb.caution ? `（警示：${herb.caution}）` : ""}`),
+    "",
+    "## 富集 KEGG 通路（当前展示/自选）",
+    "| KEGG ID | 通路 | 分类 | 命中/背景 | 富集倍数 | 超几何 P | BH-FDR | 贡献药味 |",
+    "|---|---|---|---:|---:|---:|---:|---|",
+    ...pInfo.activeDisplay.map((p) => `| ${p.kegg} | ${p.label} | ${p.categoryCn || p.category} | ${p.hits}/${p.bgCount} | ${p.fold.toFixed(2)}x | ${formatP(p.pValue)} | ${formatP(p.fdr)} | ${p.herbs.slice(0, 4).join("、")} |`),
     "",
     "## Top 15 富集疾病（按特异度 Z-score / 超几何检验）",
     "| 疾病 | 命中/背景靶点 | 特异度 Z | 富集倍数 | 超几何 P | BH-FDR | 贡献药味 |",

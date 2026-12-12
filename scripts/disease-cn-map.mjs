@@ -179,6 +179,20 @@ export const DISEASE_CN_MAP = {
   "Vasospastic angina": "变异型心绞痛"
 };
 
+// Non-disease therapeutic classes / surgical procedures / physiological terms mixed into raw TCMSP/TTD disease tables.
+export const EXCLUDED_NON_DISEASE_TERMS = new Set([
+  "analgesics",
+  "anesthesia",
+  "heart transplant",
+  "kidney transplantation",
+  "hypothalamic-pituitary acth function",
+  "drug toxicity"
+]);
+
+export function isExcludedNonDisease(canonicalName) {
+  return EXCLUDED_NON_DISEASE_TERMS.has(String(canonicalName || "").trim().toLowerCase());
+}
+
 export function canonicalizeDiseaseName(raw) {
   const cleaned = String(raw || "").replace(/\s+/g, " ").trim();
   if (!cleaned) return "";
