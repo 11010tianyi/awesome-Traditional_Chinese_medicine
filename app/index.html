@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>TCM Insight MVP</title>
+    <title>TCM Insight · 中医药查询与处方网络药理学平台</title>
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
@@ -13,7 +13,7 @@
           <div class="brand-mark">TCM</div>
           <div>
             <h1>TCM Insight</h1>
-            <p>中医药查询与处方网络药理学 MVP</p>
+            <p>中医药查询与处方网络药理学</p>
           </div>
         </div>
 
@@ -32,7 +32,7 @@
           </a>
           <a href="#visuals" class="nav-item" data-nav="visuals">
             <span data-icon="bar-chart-3"></span>
-            <span>可视化</span>
+            <span>可视化与富集</span>
           </a>
           <a href="#export" class="nav-item" data-nav="export">
             <span data-icon="download"></span>
@@ -42,17 +42,17 @@
 
         <div class="source-panel">
           <div class="panel-title">数据源对照</div>
-          <a href="https://www.tcmsp-e.com/tcmsp.php" target="_blank" rel="noreferrer">TCMSP</a>
+          <a href="https://old.tcmsp-e.com/tcmsp.php" target="_blank" rel="noreferrer">TCMSP (502 药材)</a>
+          <a href="http://www.symmap.org/" target="_blank" rel="noreferrer">SymMap v2.0 (698 药材)</a>
           <a href="http://herb.ac.cn/" target="_blank" rel="noreferrer">HERB</a>
           <a href="http://www.tcmip.cn/ETCM/" target="_blank" rel="noreferrer">ETCM</a>
-          <a href="http://www.symmap.org/" target="_blank" rel="noreferrer">SymMap</a>
         </div>
       </aside>
 
       <main class="workspace">
         <header class="topbar">
           <div>
-            <p class="eyebrow">MVP · 真实来源同步知识库</p>
+            <p class="eyebrow">真实来源全量同步知识库 · TCMSP &amp; SymMap v2.0</p>
             <h2>中医药基础信息查询、处方分析和网络药理学工作台</h2>
           </div>
           <div class="run-status">
@@ -67,15 +67,15 @@
             <strong id="metricHerbs">0</strong>
           </div>
           <div class="metric">
-            <span class="metric-label">候选成分</span>
+            <span class="metric-label">候选活性成分</span>
             <strong id="metricCompounds">0</strong>
           </div>
           <div class="metric">
-            <span class="metric-label">预测靶点</span>
+            <span class="metric-label">标准化靶点</span>
             <strong id="metricTargets">0</strong>
           </div>
           <div class="metric">
-            <span class="metric-label">通路/疾病</span>
+            <span class="metric-label">显著疾病 / 通路</span>
             <strong id="metricPathways">0</strong>
           </div>
         </section>
@@ -96,13 +96,13 @@
             </div>
             <div class="search-box">
               <span data-icon="search"></span>
-              <input id="globalSearch" type="search" placeholder="搜索药材、方剂、成分、靶点、疾病或通路" />
+              <input id="globalSearch" type="search" placeholder="搜索 718 味药材、方剂、成分、靶点、疾病或通路" />
             </div>
           </div>
           <div class="filter-row" id="entityFilters"></div>
           <div class="result-grid" id="searchResults"></div>
           <div class="more-row">
-            <button class="ghost-button" id="openCatalogBtn" type="button">查看更多</button>
+            <button class="ghost-button" id="openCatalogBtn" type="button">浏览全量目录</button>
           </div>
         </section>
 
@@ -120,6 +120,9 @@
           <div class="filter-row" id="catalogFilters"></div>
           <div class="catalog-summary" id="catalogSummary"></div>
           <div class="result-grid" id="catalogResults"></div>
+          <div class="more-row is-hidden" id="catalogMoreRow">
+            <button class="ghost-button" id="catalogMoreBtn" type="button">加载更多</button>
+          </div>
         </section>
 
         <section id="prescription" class="section-block">
@@ -145,7 +148,7 @@
               <label for="prescriptionInput">处方组成</label>
               <textarea id="prescriptionInput" spellcheck="false"></textarea>
               <div class="hint-row">
-                <span>支持中文逗号、顿号、空格、换行分隔；剂量可写可不写。</span>
+                <span>支持中文逗号、顿号、空格、换行分隔；剂量可写可不写；支持南北沙参、生熟地、赤白芍、苍白术等合写自动拆分及别名识别。</span>
               </div>
               <div class="chip-row" id="matchedHerbs"></div>
               <div class="custom-formula-box" aria-label="添加自定义处方">
@@ -191,12 +194,33 @@
               <p class="eyebrow">Network Pharmacology</p>
               <h3>网络药理学</h3>
             </div>
-            <div class="control-row">
-              <label class="range-label" for="confidenceRange">靶点置信度</label>
-              <input id="confidenceRange" type="range" min="45" max="95" step="5" value="60" />
-              <span id="confidenceValue">60</span>
+            <div class="control-row network-controls">
+              <label class="filter-chip" title="口服生物利用度 (Oral Bioavailability)">
+                <span>OB ≥</span>
+                <input id="obRange" type="number" min="0" max="80" step="5" value="30" />
+                <span>%</span>
+              </label>
+              <label class="filter-chip" title="类药性 (Drug-Likeness)">
+                <span>DL ≥</span>
+                <input id="dlRange" type="number" min="0" max="0.6" step="0.02" value="0.18" />
+              </label>
+              <label class="filter-chip checkbox-chip" title="保留药典指标成分（即使其 OB/DL 低于筛选阈值）">
+                <input id="keepMarkersCheck" type="checkbox" checked />
+                <span>保留药典指标成分</span>
+              </label>
+              <label class="filter-chip" title="95 表示实验验证靶点，70–92 为 TCMSP SVM/RF 预测置信度">
+                <span>靶点置信度 ≥</span>
+                <input id="confidenceRange" type="range" min="50" max="95" step="5" value="75" />
+                <strong id="confidenceValue">75</strong>
+              </label>
+              <select id="networkDensitySelect" aria-label="网络图展示密度">
+                <option value="compact">核心子网（清晰）</option>
+                <option value="expanded">扩展子网（更多节点）</option>
+              </select>
             </div>
           </div>
+
+          <div class="hint-row" id="networkScopeNote"></div>
 
           <div class="network-layout">
             <div class="network-panel">
@@ -204,7 +228,7 @@
             </div>
             <aside class="detail-panel" id="nodeDetails">
               <div class="panel-title">节点详情</div>
-              <p>点击网络节点查看实体信息、来源和关系。</p>
+              <p>点击网络节点查看实体信息、来源 ID 与关联关系。</p>
             </aside>
           </div>
 
@@ -213,20 +237,21 @@
             <span><i class="legend compound"></i>成分</span>
             <span><i class="legend target"></i>靶点</span>
             <span><i class="legend pathway"></i>通路</span>
-            <span><i class="legend disease"></i>疾病</span>
+            <span><i class="legend disease"></i>疾病（按特异度富集）</span>
           </div>
         </section>
 
         <section id="visuals" class="section-block">
           <div class="section-heading">
             <div>
-              <p class="eyebrow">Visual Analytics</p>
-              <h3>可视化</h3>
+              <p class="eyebrow">Visual Analytics &amp; Enrichment</p>
+              <h3>可视化与富集分析</h3>
             </div>
             <div class="segmented" id="visualTabs">
-              <button class="active" data-tab="enrichment">富集</button>
-              <button data-tab="compounds">成分</button>
-              <button data-tab="evidence">证据</button>
+              <button class="active" data-tab="diseases">疾病富集</button>
+              <button data-tab="enrichment">GO / KEGG</button>
+              <button data-tab="compounds">成分 ADME</button>
+              <button data-tab="evidence">证据来源</button>
             </div>
           </div>
           <div id="visualPanel" class="visual-panel"></div>
@@ -242,19 +267,27 @@
           <div class="export-grid">
             <button class="export-button" id="exportCsv">
               <span data-icon="table"></span>
-              <span>网络边 CSV</span>
+              <span>完整网络边 CSV</span>
+            </button>
+            <button class="export-button" id="exportGraphml">
+              <span data-icon="share-2"></span>
+              <span>Cytoscape GraphML</span>
             </button>
             <button class="export-button" id="exportJson">
               <span data-icon="braces"></span>
-              <span>分析 JSON</span>
+              <span>分析数据 JSON</span>
             </button>
             <button class="export-button" id="exportSvg">
               <span data-icon="image"></span>
-              <span>网络 SVG</span>
+              <span>网络图 SVG</span>
+            </button>
+            <button class="export-button" id="exportPng">
+              <span data-icon="image"></span>
+              <span>网络图高清 PNG</span>
             </button>
             <button class="export-button" id="exportMd">
               <span data-icon="file-text"></span>
-              <span>报告 Markdown</span>
+              <span>分析报告 Markdown</span>
             </button>
           </div>
         </section>

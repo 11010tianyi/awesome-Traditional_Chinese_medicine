@@ -24,28 +24,64 @@ let db = {
 
 const state = {
   formulaId: "f1",
+  isCustomInput: false,
   activeHerbs: [],
   missingTerms: [],
   entityType: "all",
   query: "",
-  minConfidence: 60,
-  visualTab: "enrichment",
+  minOb: 30,
+  minDl: 0.18,
+  keepMarkers: true,
+  minConfidence: 75,
+  networkDensity: "compact",
+  visualTab: "diseases",
+  diseaseSortMode: "specificity",
+  diseaseMinHits: 2,
   enrichmentPlot: "go-bar",
   enrichmentBackend: null,
   enrichmentJob: null,
   catalogType: "herb",
   catalogQuery: "",
-  network: { nodes: [], edges: [] }
+  catalogLimit: 60,
+  network: { nodes: [], edges: [] },
+  fullNetwork: { nodes: [], edges: [] }
 };
 
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => Array.from(document.querySelectorAll(selector));
 const byId = (items) => Object.fromEntries(items.map((item) => [item.id, item]));
+
 let herbByName = {};
 let compoundsById = {};
 let targetsById = {};
 let pathwaysById = {};
 let diseasesById = {};
+let cachedSearchIndex = [];
+let bgModelCache = new Map();
+
+const logFact = [0];
+function lfact(n) {
+  for (let i = logFact.length; i <= n; i += 1) {
+    logFact[i] = logFact[i - 1] + Math.log(i);
+  }
+  return logFact[n];
+}
+
+function logChoose(n, k) {
+  if (k < 0 || k > n) return -Infinity;
+  return lfact(n) - lfact(k) - lfact(n - k);
+}
+
+function hypergeomPval(k, K, n, N) {
+  if (k <= 0 || K <= 0 || n <= 0 || N <= 0) return 1;
+  const maxK = Math.min(K, n);
+  const denom = logChoose(N, n);
+  let sum = 0;
+  for (let x = k; x <= maxK; x += 1) {
+    sum += Math.exp(logChoose(K, x) + logChoose(N - K, n - x) - denom);
+  }
+  return Math.min(1, Math.max(0, sum));
+}
 
 async function loadData() {
   const entries = await Promise.all(
@@ -102,13 +138,128 @@ function rebuildIndexes() {
   targetsById = byId(db.targets);
   pathwaysById = byId(db.pathways);
   diseasesById = byId(db.diseases);
+  bgModelCache = new Map();
+  cachedSearchIndex = buildSearchIndex();
+}
+
+function getBackgroundModel() {
+  const key = `${state.minOb}|${state.minDl}|${state.keepMarkers}|${state.minConfidence}`;
+  if (bgModelCache.has(key)) return bgModelCache.get(key);
+
+  const compAllowed = new Set();
+  for (const c of db.compounds) {
+    if (compoundPassesFilter(c)) compAllowed.add(c.id);
+  }
+
+  const activeBgHerbs = db.herbs.filter((h) => (h.compounds || []).some((cid) => compAllowed.has(cid)));
+  const H = Math.max(1, activeBgHerbs.length);
+
+  const compHerbCnt = new Map();
+  const targetHerbCnt = new Map();
+  const validAnnotatedTargets = new Set();
+  const herbTargetSet = new Map();
+
+  for (const h of activeBgHerbs) {
+    const tSet = new Set();
+    for (const cid of h.compounds || []) {
+      if (!compAllowed.has(cid)) continue;
+      compHerbCnt.set(cid, (compHerbCnt.get(cid) || 0) + 1);
+      const c = compoundsById[cid];
+      if (!c) continue;
+      for (const [tid, sc] of Object.entries(c.targets || {})) {
+        if (sc >= state.minConfidence && targetsById[tid]) {
+          tSet.add(tid);
+          if ((targetsById[tid].diseases || []).length > 0) validAnnotatedTargets.add(tid);
+        }
+      }
+    }
+    herbTargetSet.set(h.id, tSet);
+    for (const tid of tSet) targetHerbCnt.set(tid, (targetHerbCnt.get(tid) || 0) + 1);
+  }
+
+  const disBgCount = new Map();
+  for (const tid of validAnnotatedTargets) {
+    for (const did of targetsById[tid].diseases || []) {
+      disBgCount.set(did, (disBgCount.get(did) || 0) + 1);
+    }
+  }
+
+  // Per-herb disease specificity weight (suppresses promiscuous compounds like Quercetin / beta-sitosterol)
+  const herbDisWeight = new Map();
+  for (const h of activeBgHerbs) {
+    const tWeight = new Map();
+    for (const cid of h.compounds || []) {
+      if (!compAllowed.has(cid)) continue;
+      const c = compoundsById[cid];
+      if (!c) continue;
+      const cIdf = Math.log((H + 1) / ((compHerbCnt.get(cid) || 1) + 1));
+      const cDegree = Object.values(c.targets || {}).filter((sc) => sc >= state.minConfidence).length;
+      if (!cDegree) continue;
+      const cPenalty = 1 / Math.sqrt(cDegree);
+      for (const [tid, sc] of Object.entries(c.targets || {})) {
+        if (sc < state.minConfidence) continue;
+        const w = (sc / 100) * cIdf * cPenalty;
+        if (w > (tWeight.get(tid) || 0)) tWeight.set(tid, w);
+      }
+    }
+    const dw = new Map();
+    for (const [tid, w] of tWeight.entries()) {
+      const tIdf = Math.log((H + 1) / ((targetHerbCnt.get(tid) || 1) + 1));
+      for (const did of targetsById[tid]?.diseases || []) {
+        dw.set(did, (dw.get(did) || 0) + w * tIdf);
+      }
+    }
+    herbDisWeight.set(h.id, dw);
+  }
+
+  const disBgStats = new Map();
+  for (const d of db.diseases) {
+    let sum = 0;
+    for (const h of activeBgHerbs) sum += herbDisWeight.get(h.id).get(d.id) || 0;
+    const mean = sum / H;
+    let sq = 0;
+    for (const h of activeBgHerbs) {
+      const diff = (herbDisWeight.get(h.id).get(d.id) || 0) - mean;
+      sq += diff * diff;
+    }
+    disBgStats.set(d.id, {
+      mean,
+      std: Math.sqrt(sq / H) || 1e-6,
+      bgCount: disBgCount.get(d.id) || 0
+    });
+  }
+
+  const model = {
+    bgHerbCount: activeBgHerbs.length,
+    N: validAnnotatedTargets.size,
+    validAnnotatedTargets,
+    herbTargetSet,
+    herbDisWeight,
+    disBgStats
+  };
+  if (bgModelCache.size > 12) bgModelCache.clear();
+  bgModelCache.set(key, model);
+  return model;
+}
+
+function compoundPassesFilter(compound) {
+  if (!compound) return false;
+  if (state.keepMarkers && compound.marker) return true;
+  const ob = Number(compound.ob);
+  const dl = Number(compound.dl);
+  if (!Number.isFinite(ob) || !Number.isFinite(dl)) return false;
+  return ob >= state.minOb && dl >= state.minDl;
 }
 
 async function init() {
   hydrateIcons();
   await loadData();
+  $("#obRange").value = state.minOb;
+  $("#dlRange").value = state.minDl;
+  $("#keepMarkersCheck").checked = state.keepMarkers;
   $("#confidenceRange").value = state.minConfidence;
   $("#confidenceValue").textContent = state.minConfidence;
+  $("#networkDensitySelect").value = state.networkDensity;
   renderFormulaSelect();
   renderEntityFilters();
   renderCatalogFilters();
@@ -148,6 +299,12 @@ function bindEvents() {
 
   $("#catalogSearch").addEventListener("input", (event) => {
     state.catalogQuery = event.target.value.trim();
+    state.catalogLimit = 60;
+    renderCatalog();
+  });
+
+  $("#catalogMoreBtn").addEventListener("click", () => {
+    state.catalogLimit += 60;
     renderCatalog();
   });
 
@@ -167,22 +324,50 @@ function bindEvents() {
 
   $("#openCatalogBtn").addEventListener("click", () => {
     state.catalogType = state.entityType === "all" ? "herb" : state.entityType;
+    state.catalogLimit = 60;
     $("#catalog").classList.remove("is-hidden");
     renderCatalogFilters();
     renderCatalog();
     $("#catalog").scrollIntoView({ behavior: "smooth", block: "start" });
   });
 
+  $("#prescriptionInput").addEventListener("input", () => {
+    state.isCustomInput = true;
+  });
+
   $("#analyzeBtn").addEventListener("click", () => {
     analyzePrescription();
     renderAll();
-    toast("处方分析已更新。");
+    toast("处方分析与疾病富集已更新。");
+  });
+
+  $("#obRange").addEventListener("change", (event) => {
+    state.minOb = Math.max(0, Math.min(100, Number(event.target.value) || 0));
+    event.target.value = state.minOb;
+    renderAll();
+  });
+
+  $("#dlRange").addEventListener("change", (event) => {
+    state.minDl = Math.max(0, Math.min(1, Number(event.target.value) || 0));
+    event.target.value = state.minDl;
+    renderAll();
+  });
+
+  $("#keepMarkersCheck").addEventListener("change", (event) => {
+    state.keepMarkers = event.target.checked;
+    renderAll();
   });
 
   $("#confidenceRange").addEventListener("input", (event) => {
     state.minConfidence = Number(event.target.value);
     $("#confidenceValue").textContent = state.minConfidence;
     renderAll();
+  });
+
+  $("#networkDensitySelect").addEventListener("change", (event) => {
+    state.networkDensity = event.target.value;
+    buildNetwork();
+    renderNetwork();
   });
 
   $("#visualTabs").addEventListener("click", (event) => {
@@ -195,18 +380,38 @@ function bindEvents() {
 
   $("#visualPanel").addEventListener("click", (event) => {
     const button = event.target.closest("[data-enrich-action]");
-    if (!button || button.disabled) return;
-    const action = button.dataset.enrichAction;
-    if (action === "run") runEnrichmentAnalysis();
-    else if (action === "plot") {
-      state.enrichmentPlot = button.dataset.plot;
-      renderEnrichment();
-    } else if (action.startsWith("download-")) downloadEnrichment(action.slice("download-".length));
+    if (button && !button.disabled) {
+      const action = button.dataset.enrichAction;
+      if (action === "run") runEnrichmentAnalysis();
+      else if (action === "plot") {
+        state.enrichmentPlot = button.dataset.plot;
+        renderEnrichment();
+      } else if (action.startsWith("download-")) downloadEnrichment(action.slice("download-".length));
+      return;
+    }
+    const disBtn = event.target.closest("[data-disease-action]");
+    if (!disBtn) return;
+    const action = disBtn.dataset.diseaseAction;
+    if (action === "sort") {
+      state.diseaseSortMode = disBtn.dataset.mode;
+      buildNetwork();
+      renderNetwork();
+      renderDiseaseVisual();
+    } else if (action === "min-hits") {
+      state.diseaseMinHits = Number(disBtn.dataset.hits) || 1;
+      buildNetwork();
+      renderNetwork();
+      renderDiseaseVisual();
+    } else if (action === "export-csv") {
+      exportDiseasesCsv();
+    }
   });
 
   $("#exportCsv").addEventListener("click", exportEdgesCsv);
+  $("#exportGraphml").addEventListener("click", exportGraphml);
   $("#exportJson").addEventListener("click", exportAnalysisJson);
   $("#exportSvg").addEventListener("click", exportSvg);
+  $("#exportPng").addEventListener("click", exportPng);
   $("#exportMd").addEventListener("click", exportMarkdown);
 }
 
@@ -250,6 +455,7 @@ function renderCatalogFilters() {
     const button = event.target.closest("button");
     if (!button) return;
     state.catalogType = button.dataset.type;
+    state.catalogLimit = 60;
     $$("#catalogFilters button").forEach((item) => item.classList.toggle("active", item === button));
     renderCatalog();
   };
@@ -259,6 +465,7 @@ function loadFormula(formulaId) {
   const formula = db.formulas.find((item) => item.id === formulaId) || db.formulas[0];
   if (!formula) return;
   state.formulaId = formula.id;
+  state.isCustomInput = false;
   $("#formulaSelect").value = formula.id;
   $("#prescriptionInput").value = formula.herbs.map((name) => `${name} 10g`).join("、");
   analyzePrescription();
@@ -275,12 +482,17 @@ const COMPOUND_HERB_EXPANSIONS = {
 function findHerbByTerm(term) {
   if (herbByName[term]) return herbByName[term];
   const lower = term.toLowerCase();
-  return db.herbs.find(
+  const byExactAlias = db.herbs.find(
     (herb) =>
       herb.pinyin.toLowerCase() === lower ||
-      (herb.nameAliases || []).some((alias) => String(alias).toLowerCase() === lower) ||
-      term.includes(herb.name)
+      (herb.nameAliases || []).some((alias) => String(alias).toLowerCase() === lower)
   );
+  if (byExactAlias) return byExactAlias;
+  // Longest-name inclusion match so e.g. "炙甘草" matches "甘草" cleanly without matching 1-char substrings first
+  const byIncludes = db.herbs
+    .filter((herb) => herb.name.length >= 2 && term.includes(herb.name))
+    .sort((a, b) => b.name.length - a.name.length);
+  return byIncludes[0] || null;
 }
 
 function analyzePrescription() {
@@ -359,6 +571,7 @@ async function saveCustomFormula() {
 
   db.customFormulas = mergeFormulas(db.customFormulas, [saved]);
   db.formulas = mergeFormulas(db.formulas, [saved]);
+  cachedSearchIndex = buildSearchIndex();
   renderFormulaSelect();
   state.formulaId = saved.id;
   loadFormula(saved.id);
@@ -371,19 +584,35 @@ async function saveCustomFormula() {
 }
 
 function renderAll() {
-  buildNetwork();
-  renderMetrics();
   renderSyncStatus();
+  renderMetrics();
   renderSearchResults();
-  renderCatalog();
+  if (!$("#catalog").classList.contains("is-hidden")) renderCatalog();
   renderPrescription();
+  buildNetwork();
   renderNetwork();
   renderVisualPanel();
 }
 
 function selectedCompounds() {
-  const ids = new Set(state.activeHerbs.flatMap((herb) => herb.compounds || []));
-  return [...ids].map((id) => compoundsById[id]).filter(Boolean);
+  const map = new Map();
+  state.activeHerbs.forEach((herb) => {
+    (herb.compounds || []).forEach((id) => {
+      const comp = compoundsById[id];
+      if (!compoundPassesFilter(comp)) return;
+      if (!map.has(id)) {
+        map.set(id, { ...comp, herbNames: [herb.name] });
+      } else {
+        const item = map.get(id);
+        if (!item.herbNames.includes(herb.name)) item.herbNames.push(herb.name);
+      }
+    });
+  });
+  return [...map.values()].sort((a, b) => {
+    const aT = Object.values(a.targets || {}).filter((s) => s >= state.minConfidence).length;
+    const bT = Object.values(b.targets || {}).filter((s) => s >= state.minConfidence).length;
+    return b.herbNames.length - a.herbNames.length || bT - aT || (Number(b.ob) || 0) - (Number(a.ob) || 0);
+  });
 }
 
 function selectedTargets() {
@@ -391,36 +620,144 @@ function selectedTargets() {
   selectedCompounds().forEach((compound) => {
     Object.entries(compound.targets || {}).forEach(([targetId, score]) => {
       if (score < state.minConfidence) return;
-      const current = targetMap.get(targetId);
-      if (!targetsById[targetId]) return;
-      if (!current || score > current.score) targetMap.set(targetId, { ...targetsById[targetId], score, compoundIds: [compound.id] });
-      else current.compoundIds.push(compound.id);
+      const target = targetsById[targetId];
+      if (!target) return;
+      let rec = targetMap.get(targetId);
+      if (!rec) {
+        rec = { ...target, score, compoundIds: [compound.id], herbNames: [...compound.herbNames] };
+        targetMap.set(targetId, rec);
+      } else {
+        if (score > rec.score) rec.score = score;
+        if (!rec.compoundIds.includes(compound.id)) rec.compoundIds.push(compound.id);
+        compound.herbNames.forEach((hn) => {
+          if (!rec.herbNames.includes(hn)) rec.herbNames.push(hn);
+        });
+      }
     });
   });
-  return [...targetMap.values()];
+  return [...targetMap.values()].sort(
+    (a, b) => b.herbNames.length - a.herbNames.length || b.compoundIds.length - a.compoundIds.length || b.score - a.score
+  );
 }
 
 function selectedPathways() {
-  const ids = new Set(selectedTargets().flatMap((target) => target.pathways || []));
-  return [...ids].map((id) => pathwaysById[id]).filter(Boolean);
+  const counts = new Map();
+  selectedTargets().forEach((target) => {
+    (target.pathways || []).forEach((pid) => {
+      counts.set(pid, (counts.get(pid) || 0) + 1);
+    });
+  });
+  return [...counts.entries()]
+    .map(([id, hitCount]) => (pathwaysById[id] ? { ...pathwaysById[id], hitCount } : null))
+    .filter(Boolean)
+    .sort((a, b) => b.hitCount - a.hitCount);
 }
 
-function selectedDiseases() {
-  const ids = new Set(selectedTargets().flatMap((target) => target.diseases || []));
-  return [...ids].map((id) => diseasesById[id]).filter(Boolean);
+function formatDiseaseLabel(disease) {
+  if (!disease) return "";
+  return disease.bilingual && disease.cn && disease.cn !== disease.name
+    ? `${disease.cn} (${disease.name})`
+    : disease.name;
+}
+
+function selectedDiseases(minHitsOverride = null) {
+  const model = getBackgroundModel();
+  const targets = selectedTargets();
+  const annotatedTargets = targets.filter((t) => model.validAnnotatedTargets.has(t.id));
+  const n = annotatedTargets.length;
+  const N = Math.max(1, model.N);
+  const fHerbs = state.activeHerbs.filter((h) => model.herbDisWeight.has(h.id));
+  const m = fHerbs.length;
+  const minHits = minHitsOverride ?? state.diseaseMinHits;
+
+  const disMap = new Map();
+  for (const t of annotatedTargets) {
+    for (const did of t.diseases || []) {
+      if (!disMap.has(did)) disMap.set(did, { targets: [], herbs: new Set() });
+      const rec = disMap.get(did);
+      rec.targets.push(t.symbol);
+      t.herbNames.forEach((hn) => rec.herbs.add(hn));
+    }
+  }
+
+  let rows = [...disMap.entries()].map(([did, rec]) => {
+    const d = diseasesById[did];
+    const stats = model.disBgStats.get(did) || { mean: 0, std: 1, bgCount: rec.targets.length };
+    const k = rec.targets.length;
+    const K = Math.max(k, stats.bgCount || d?.bgCount || k);
+    const pValue = hypergeomPval(k, K, n, N);
+    const expected = (n * K) / N;
+    const fold = expected > 0 ? k / expected : 0;
+
+    let zScore = 0;
+    if (m > 0) {
+      let sum = 0;
+      for (const h of fHerbs) sum += model.herbDisWeight.get(h.id).get(did) || 0;
+      zScore = (sum - m * stats.mean) / (Math.sqrt(m) * stats.std);
+    }
+
+    return {
+      ...d,
+      label: formatDiseaseLabel(d),
+      hits: k,
+      bgCount: K,
+      fold,
+      pValue,
+      zScore,
+      targets: rec.targets,
+      herbs: [...rec.herbs]
+    };
+  });
+
+  // Benjamini-Hochberg FDR across all matched diseases
+  rows.sort((a, b) => a.pValue - b.pValue);
+  let minQ = 1;
+  for (let i = rows.length - 1; i >= 0; i -= 1) {
+    const q = Math.min(minQ, (rows[i].pValue * rows.length) / (i + 1));
+    minQ = q;
+    rows[i].fdr = Math.min(1, q);
+  }
+
+  const filtered = rows.filter((r) => r.hits >= minHits);
+  const finalRows = filtered.length ? filtered : rows;
+
+  if (state.diseaseSortMode === "hypergeom") {
+    finalRows.sort((a, b) => a.pValue - b.pValue || b.fold - a.fold || b.hits - a.hits);
+  } else if (state.diseaseSortMode === "hits") {
+    finalRows.sort((a, b) => b.hits - a.hits || b.zScore - a.zScore);
+  } else {
+    finalRows.sort((a, b) => b.zScore - a.zScore || a.pValue - b.pValue);
+  }
+  return finalRows;
+}
+
+function activeFormulaLabel() {
+  if (state.isCustomInput) return `自定义处方（${state.activeHerbs.length} 味）`;
+  const formula = db.formulas.find((item) => item.id === state.formulaId);
+  return formula ? formula.name : `自定义处方（${state.activeHerbs.length} 味）`;
 }
 
 function renderMetrics() {
+  const compounds = selectedCompounds();
+  const targets = selectedTargets();
+  const diseases = selectedDiseases();
+  const pathways = selectedPathways();
+  const sigDiseases = diseases.filter((d) => d.zScore >= 1.5 || d.pValue < 0.05).length;
+
   $("#metricHerbs").textContent = state.activeHerbs.length;
-  $("#metricCompounds").textContent = selectedCompounds().length;
-  $("#metricTargets").textContent = selectedTargets().length;
-  $("#metricPathways").textContent = `${selectedPathways().length}/${selectedDiseases().length}`;
-  const formula = db.formulas.find((item) => item.id === state.formulaId);
-  $("#activeSummary").textContent = `当前处方：${formula ? formula.name : "自定义处方"}`;
+  $("#metricCompounds").textContent = compounds.length;
+  $("#metricTargets").textContent = targets.length;
+  $("#metricPathways").textContent = `${sigDiseases || diseases.length} / ${pathways.length}`;
+  $("#activeSummary").textContent = `当前处方：${activeFormulaLabel()}`;
 }
 
-function makeSearchIndex() {
-  const externalText = (item) => Object.values(item.externalIds || {}).flat(2).map((value) => typeof value === "object" ? JSON.stringify(value) : String(value)).join(" ");
+function buildSearchIndex() {
+  const externalText = (item) =>
+    Object.values(item.externalIds || {})
+      .flat(2)
+      .map((value) => (typeof value === "object" ? JSON.stringify(value) : String(value)))
+      .join(" ");
+
   const formulas = db.formulas.map((item) => ({
     type: "formula",
     id: item.id,
@@ -428,67 +765,78 @@ function makeSearchIndex() {
     subtitle: `${item.source} · ${item.indication}`,
     tags: item.tags || [],
     externalIds: item.externalIds || {},
-    text: [item.name, item.pinyin, item.source, item.indication, (item.tags || []).join(" "), (item.herbs || []).join(" "), externalText(item)].join(" ")
+    text: [item.name, item.pinyin, item.source, item.indication, (item.tags || []).join(" "), (item.herbs || []).join(" "), externalText(item)].join(" ").toLowerCase()
   }));
+
   const herbs = db.herbs.map((item) => ({
     type: "herb",
     id: item.id,
     title: item.name,
-    subtitle: `${item.nature} · ${(item.flavors || []).join("/")} · 归 ${(item.meridians || []).join("、")} 经`,
-    tags: item.effects || [],
+    subtitle: [
+      item.nature && item.nature !== "待补充" ? item.nature : null,
+      (item.flavors || []).length ? item.flavors.join("/") : null,
+      (item.meridians || []).length ? `归 ${item.meridians.join("、")} 经` : null,
+      item.latin || null
+    ].filter(Boolean).join(" · ") || item.pinyin,
+    tags: [...(item.effects || []), ...(item.compounds?.length ? [`${item.compounds.length} 活性成分`] : [])],
     externalIds: item.externalIds || {},
-    text: [item.name, item.pinyin, (item.nameAliases || []).join(" "), item.nature, (item.flavors || []).join(" "), (item.meridians || []).join(" "), (item.effects || []).join(" "), item.caution, externalText(item)].filter(Boolean).join(" ")
+    text: [item.name, item.pinyin, item.latin, item.category, (item.nameAliases || []).join(" "), item.nature, (item.flavors || []).join(" "), (item.meridians || []).join(" "), (item.effects || []).join(" "), item.caution, externalText(item)].filter(Boolean).join(" ").toLowerCase()
   }));
+
   const compounds = db.compounds.map((item) => ({
     type: "compound",
     id: item.id,
-    title: item.cn,
-    subtitle: `${item.name} · OB ${item.ob ?? "NA"}% · DL ${item.dl ?? "NA"}`,
-    tags: Object.keys(item.targets || {}).map((id) => targetsById[id]?.symbol).filter(Boolean),
+    title: item.cn && item.cn !== item.name ? `${item.cn} (${item.name})` : item.name,
+    subtitle: `OB ${item.ob ?? "NA"}% · DL ${item.dl ?? "NA"} · 关联靶点 ${Object.keys(item.targets || {}).length} 个`,
+    tags: Object.keys(item.targets || {}).slice(0, 5).map((id) => targetsById[id]?.symbol).filter(Boolean),
     externalIds: item.externalIds || {},
-    text: [item.name, item.cn, Object.keys(item.targets || {}).join(" "), externalText(item)].join(" ")
+    text: [item.name, item.cn, externalText(item)].join(" ").toLowerCase()
   }));
+
   const targets = db.targets.map((item) => ({
     type: "target",
     id: item.id,
     title: item.symbol,
-    subtitle: item.name,
-    tags: (item.pathways || []).map((id) => pathwaysById[id]?.cn).filter(Boolean),
+    subtitle: `${item.name} · 关联疾病 ${(item.diseases || []).length} 种`,
+    tags: (item.diseases || []).slice(0, 4).map((id) => diseasesById[id]?.cn || diseasesById[id]?.name).filter(Boolean),
     externalIds: item.externalIds || {},
-    text: [item.symbol, item.name, (item.pathways || []).map((id) => pathwaysById[id]?.cn).filter(Boolean).join(" "), externalText(item)].join(" ")
+    text: [item.symbol, item.name, externalText(item)].join(" ").toLowerCase()
   }));
+
   const pathways = db.pathways.map((item) => ({
     type: "pathway",
     id: item.id,
     title: item.cn,
     subtitle: item.name,
-    tags: [item.score == null ? (item.kegg || "KEGG") : `p=${item.score}`],
-    text: [item.cn, item.name, item.kegg].filter(Boolean).join(" ")
+    tags: [item.kegg || "KEGG"],
+    text: [item.cn, item.name, item.kegg].filter(Boolean).join(" ").toLowerCase()
   }));
+
   const diseases = db.diseases.map((item) => ({
     type: "disease",
     id: item.id,
-    title: item.cn,
-    subtitle: item.name,
-    tags: ["疾病"],
-    text: [item.cn, item.name].join(" ")
+    title: formatDiseaseLabel(item),
+    subtitle: `背景关联靶点 ${item.bgCount || 0} 个 · TCMSP/TTD 疾病条目`,
+    tags: [item.bilingual ? "高频双语" : "英文原名", `靶点 ${item.bgCount || 0}`],
+    externalIds: item.externalIds || {},
+    text: [item.cn, item.name, externalText(item)].join(" ").toLowerCase()
   }));
+
   return [...formulas, ...herbs, ...compounds, ...targets, ...pathways, ...diseases];
 }
 
 function renderSyncStatus() {
   const syncStatus = db.syncStatus || {};
-  const sourceNames = ["HERB", "SymMap", "TCMSP", "ETCM"];
+  const sourceNames = ["TCMSP", "SymMap", "HERB", "ETCM"];
   const rows = syncStatus.summary || [];
   const generatedAt = syncStatus.generatedAt ? new Date(syncStatus.generatedAt).toLocaleString("zh-CN", { hour12: false }) : "尚未同步";
   $("#syncStatus").innerHTML = sourceNames.map((source) => {
     const sourceRows = rows.filter((row) => row.source === source);
-    const matched = sourceRows.reduce((sum, row) => sum + row.matched, 0);
-    const total = sourceRows.reduce((sum, row) => sum + row.total, 0);
     const detail = sourceRows.map((row) => `${entityName(row.entity)} ${row.matched}/${row.total}`).join(" · ") || "暂无同步记录";
+    const primary = sourceRows[0];
     return `
       <article class="sync-card">
-        <strong>${source} ${total ? `${matched}/${total}` : ""}</strong>
+        <strong>${source}${primary ? ` · ${entityName(primary.entity)} ${primary.matched}/${primary.total}` : ""}</strong>
         <p>${detail}</p>
         <p>快照：${generatedAt}</p>
       </article>
@@ -497,28 +845,36 @@ function renderSyncStatus() {
 }
 
 function entityName(entity) {
-  return { formulas: "方剂", herbs: "药材", compounds: "成分", targets: "靶点" }[entity] || entity;
+  return { formulas: "方剂", herbs: "药材", compounds: "成分", targets: "靶点", diseases: "疾病" }[entity] || entity;
 }
 
 function renderSearchResults() {
   const query = state.query.toLowerCase();
-  const index = makeSearchIndex()
+  const index = cachedSearchIndex
     .filter((item) => state.entityType === "all" || item.type === state.entityType)
-    .filter((item) => !query || item.text.toLowerCase().includes(query));
-  const limit = query ? 12 : 8;
+    .filter((item) => !query || item.text.includes(query));
+  const limit = query ? 12 : 9;
   const results = index.slice(0, limit);
 
-  $("#searchResults").innerHTML = results.map(renderResultCard).join("") || `<div class="result-card"><h4>未找到匹配项</h4><p>可换用药材中文名、拼音、靶点符号或通路名称。</p></div>`;
-  $("#openCatalogBtn").textContent = index.length > results.length ? `查看更多（${index.length} 条）` : "进入分类浏览";
+  $("#searchResults").innerHTML = results.map(renderResultCard).join("") || `<div class="result-card"><h4>未找到匹配项</h4><p>可换用药材中文名、拼音、别名、靶点基因符号或疾病名称。</p></div>`;
+  $("#openCatalogBtn").textContent = index.length > results.length ? `浏览全量目录（共 ${index.length} 条）` : "进入分类浏览";
 }
 
 function renderCatalog() {
   const query = state.catalogQuery.toLowerCase();
-  const rows = makeSearchIndex()
+  const rows = cachedSearchIndex
     .filter((item) => item.type === state.catalogType)
-    .filter((item) => !query || item.text.toLowerCase().includes(query));
-  $("#catalogSummary").textContent = `${entityTypeName(state.catalogType)}：共 ${rows.length} 条，当前显示前 ${Math.min(48, rows.length)} 条。`;
-  $("#catalogResults").innerHTML = rows.slice(0, 48).map(renderResultCard).join("") || `<div class="result-card"><h4>未找到匹配项</h4><p>请换一个关键词或切换分类。</p></div>`;
+    .filter((item) => !query || item.text.includes(query));
+  const shown = Math.min(state.catalogLimit, rows.length);
+  $("#catalogSummary").textContent = `${entityTypeName(state.catalogType)}：共 ${rows.length} 条，当前显示前 ${shown} 条。`;
+  $("#catalogResults").innerHTML = rows.slice(0, shown).map(renderResultCard).join("") || `<div class="result-card"><h4>未找到匹配项</h4><p>请换一个关键词或切换分类。</p></div>`;
+  const moreRow = $("#catalogMoreRow");
+  if (rows.length > shown) {
+    moreRow.classList.remove("is-hidden");
+    $("#catalogMoreBtn").textContent = `加载更多（剩余 ${rows.length - shown} 条）`;
+  } else {
+    moreRow.classList.add("is-hidden");
+  }
 }
 
 function entityTypeName(type) {
@@ -526,15 +882,7 @@ function entityTypeName(type) {
 }
 
 function renderResultCard(item) {
-  const label = {
-    formula: "方剂",
-    herb: "药材",
-    compound: "成分",
-    target: "靶点",
-    pathway: "通路",
-    disease: "疾病"
-  }[item.type];
-
+  const label = entityTypeName(item.type);
   return `
     <article class="result-card">
       <header>
@@ -561,8 +909,8 @@ function renderExternalIds(externalIds = {}) {
 }
 
 function formatExternalIdValue(value) {
-  const text = Array.isArray(value) ? value.slice(0, 3).join("、") : String(value);
-  return text.length > 90 ? `${text.slice(0, 90)}...` : text;
+  if (Array.isArray(value)) return value.slice(0, 2).join("、");
+  return String(value);
 }
 
 function escapeHtml(value) {
@@ -577,11 +925,11 @@ function escapeHtml(value) {
 
 function renderPrescription() {
   $("#matchedHerbs").innerHTML = [
-    ...state.activeHerbs.map((herb) => `<span class="chip">${herb.name}</span>`),
-    ...state.missingTerms.map((term) => `<span class="chip missing">未匹配：${term}</span>`)
+    ...state.activeHerbs.map((herb) => `<span class="chip">${escapeHtml(herb.name)}</span>`),
+    ...state.missingTerms.map((term) => `<span class="chip missing">未匹配：${escapeHtml(term)}</span>`)
   ].join("");
 
-  renderBarChart("#natureChart", countValues(state.activeHerbs.map((herb) => herb.nature)));
+  renderBarChart("#natureChart", countValues(state.activeHerbs.map((herb) => herb.nature).filter((v) => v && v !== "待补充")));
   renderBarChart("#flavorChart", countValues(state.activeHerbs.flatMap((herb) => herb.flavors || [])));
   renderBarChart("#meridianChart", countValues(state.activeHerbs.flatMap((herb) => herb.meridians || [])).slice(0, 6));
   renderCorePairs();
@@ -597,7 +945,7 @@ function renderBarChart(selector, rows) {
   const max = Math.max(1, ...rows.map(([, value]) => value));
   $(selector).innerHTML = rows.map(([label, value]) => `
     <div class="bar-row">
-      <span>${label}</span>
+      <span>${escapeHtml(label)}</span>
       <div class="bar-track"><div class="bar-fill" style="width: ${(value / max) * 100}%"></div></div>
       <strong>${value}</strong>
     </div>
@@ -606,83 +954,195 @@ function renderBarChart(selector, rows) {
 
 function renderCorePairs() {
   const herbs = state.activeHerbs;
+  const activeCompIds = new Set(selectedCompounds().map((c) => c.id));
   const pairs = [];
   for (let i = 0; i < herbs.length; i += 1) {
     for (let j = i + 1; j < herbs.length; j += 1) {
       const a = herbs[i];
       const b = herbs[j];
-      const sharedCompounds = (a.compounds || []).filter((id) => (b.compounds || []).includes(id));
-      const aTargets = new Set((a.compounds || []).flatMap((id) => Object.keys(compoundsById[id]?.targets || {})));
-      const bTargets = new Set((b.compounds || []).flatMap((id) => Object.keys(compoundsById[id]?.targets || {})));
+      const aComps = (a.compounds || []).filter((id) => activeCompIds.has(id));
+      const bComps = (b.compounds || []).filter((id) => activeCompIds.has(id));
+      const sharedCompounds = aComps.filter((id) => bComps.includes(id));
+      const aTargets = new Set(aComps.flatMap((id) => Object.entries(compoundsById[id]?.targets || {}).filter(([, s]) => s >= state.minConfidence).map(([tid]) => tid)));
+      const bTargets = new Set(bComps.flatMap((id) => Object.entries(compoundsById[id]?.targets || {}).filter(([, s]) => s >= state.minConfidence).map(([tid]) => tid)));
       const sharedTargets = [...aTargets].filter((id) => bTargets.has(id));
-      const score = sharedCompounds.length * 2 + sharedTargets.length;
+      const score = sharedCompounds.length * 3 + sharedTargets.length;
       if (score > 0) pairs.push({ a, b, sharedCompounds, sharedTargets, score });
     }
   }
   pairs.sort((a, b) => b.score - a.score);
-  $("#corePairs").innerHTML = pairs.slice(0, 6).map((pair) => `
-    <div class="pair-card">
-      <strong>${pair.a.name} + ${pair.b.name}</strong>
-      <p>共享成分 ${pair.sharedCompounds.length} 个，相关靶点 ${pair.sharedTargets.map((id) => targetsById[id]?.symbol).filter(Boolean).join("、") || "待补充"}。配伍评分 ${pair.score}。</p>
-    </div>
-  `).join("") || `<div class="pair-card"><strong>暂无核心药对</strong><p>增加药味或降低靶点置信度后可生成更多关系。</p></div>`;
+  $("#corePairs").innerHTML = pairs.slice(0, 6).map((pair) => {
+    const sampleTargets = pair.sharedTargets.slice(0, 6).map((id) => targetsById[id]?.symbol).filter(Boolean).join("、");
+    const extraT = pair.sharedTargets.length > 6 ? ` 等 ${pair.sharedTargets.length} 个` : "";
+    const sampleComps = pair.sharedCompounds.slice(0, 3).map((id) => compoundsById[id]?.cn || compoundsById[id]?.name).filter(Boolean).join("、");
+    return `
+      <div class="pair-card">
+        <strong>${escapeHtml(pair.a.name)} + ${escapeHtml(pair.b.name)}</strong>
+        <p>共享活性成分 ${pair.sharedCompounds.length} 个${sampleComps ? `（${escapeHtml(sampleComps)}）` : ""}；共作用靶点 ${pair.sharedTargets.length} 个${sampleTargets ? `（${escapeHtml(sampleTargets)}${extraT}）` : ""}。</p>
+      </div>
+    `;
+  }).join("") || `<div class="pair-card"><strong>暂无核心药对</strong><p>增加药味或调低 OB/DL/靶点置信度阈值后可生成更多关联。</p></div>`;
 }
 
 function buildNetwork() {
-  const nodes = [];
-  const edges = [];
-  const addNode = (node) => {
-    if (!nodes.some((item) => item.key === node.key)) nodes.push(node);
+  // 1. Build FULL network for accurate CSV / GraphML / JSON export
+  const fullNodes = [];
+  const fullEdges = [];
+  const fullNodeSet = new Set();
+  const addFullNode = (node) => {
+    if (fullNodeSet.has(node.key)) return;
+    fullNodeSet.add(node.key);
+    fullNodes.push(node);
   };
-  const addEdge = (source, target, label, score = "") => edges.push({ source, target, label, score });
+
+  const comps = selectedCompounds();
+  const compSet = new Set(comps.map((c) => c.id));
+  const targets = selectedTargets();
+  const targetSet = new Set(targets.map((t) => t.id));
+  const pathways = selectedPathways();
+  const diseases = selectedDiseases();
 
   state.activeHerbs.forEach((herb) => {
-    addNode({ key: `herb:${herb.id}`, id: herb.id, type: "herb", label: herb.name, data: herb });
-    (herb.compounds || []).forEach((compoundId) => {
-      const compound = compoundsById[compoundId];
-      if (!compound) return;
-      addNode({ key: `compound:${compoundId}`, id: compoundId, type: "compound", label: compound.cn, data: compound });
-      addEdge(`herb:${herb.id}`, `compound:${compoundId}`, "contains");
-      Object.entries(compound.targets || {}).forEach(([targetId, score]) => {
-        if (score < state.minConfidence) return;
-        const target = targetsById[targetId];
-        if (!target) return;
-        addNode({ key: `target:${targetId}`, id: targetId, type: "target", label: target.symbol, data: { ...target, score } });
-        addEdge(`compound:${compoundId}`, `target:${targetId}`, "targets", score);
-        (target.pathways || []).forEach((pathwayId) => {
-          const pathway = pathwaysById[pathwayId];
-          if (!pathway) return;
-          addNode({ key: `pathway:${pathwayId}`, id: pathwayId, type: "pathway", label: pathway.cn, data: pathway });
-          addEdge(`target:${targetId}`, `pathway:${pathwayId}`, "enriched");
-        });
-        (target.diseases || []).forEach((diseaseId) => {
-          const disease = diseasesById[diseaseId];
-          if (!disease) return;
-          addNode({ key: `disease:${diseaseId}`, id: diseaseId, type: "disease", label: disease.cn, data: disease });
-          addEdge(`target:${targetId}`, `disease:${diseaseId}`, "associated");
-        });
-      });
+    addFullNode({ key: `herb:${herb.id}`, id: herb.id, type: "herb", label: herb.name, data: herb });
+    (herb.compounds || []).forEach((cid) => {
+      if (!compSet.has(cid)) return;
+      const c = compoundsById[cid];
+      addFullNode({ key: `compound:${cid}`, id: cid, type: "compound", label: c.cn || c.name, data: c });
+      fullEdges.push({ source: `herb:${herb.id}`, target: `compound:${cid}`, label: "contains", score: "" });
+    });
+  });
+
+  comps.forEach((c) => {
+    Object.entries(c.targets || {}).forEach(([tid, sc]) => {
+      if (sc < state.minConfidence || !targetSet.has(tid)) return;
+      const t = targetsById[tid];
+      addFullNode({ key: `target:${tid}`, id: tid, type: "target", label: t.symbol, data: { ...t, score: sc } });
+      fullEdges.push({ source: `compound:${c.id}`, target: `target:${tid}`, label: "targets", score: sc });
+    });
+  });
+
+  const disByIdLocal = new Map(diseases.map((d) => [d.id, d]));
+  targets.forEach((t) => {
+    (t.pathways || []).forEach((pid) => {
+      const p = pathwaysById[pid];
+      if (!p) return;
+      addFullNode({ key: `pathway:${pid}`, id: pid, type: "pathway", label: p.cn, data: p });
+      fullEdges.push({ source: `target:${t.id}`, target: `pathway:${pid}`, label: "enriched", score: "" });
+    });
+    (t.diseases || []).forEach((did) => {
+      const d = disByIdLocal.get(did);
+      if (!d) return;
+      addFullNode({ key: `disease:${did}`, id: did, type: "disease", label: d.label, data: d });
+      fullEdges.push({ source: `target:${t.id}`, target: `disease:${did}`, label: "associated", score: Number(d.zScore.toFixed(2)) });
+    });
+  });
+
+  state.fullNetwork = { nodes: fullNodes, edges: fullEdges };
+
+  // 2. Build readable CORE SUBNETWORK for SVG/PNG visualization
+  const limits = state.networkDensity === "expanded"
+    ? { compounds: 24, targets: 28, pathways: 13, diseases: 18 }
+    : { compounds: 14, targets: 18, pathways: 10, diseases: 12 };
+
+  const topDiseases = diseases.slice(0, limits.diseases);
+  const topDisSet = new Set(topDiseases.map((d) => d.id));
+  const topPathways = pathways.slice(0, limits.pathways);
+  const topPathSet = new Set(topPathways.map((p) => p.id));
+
+  // Prefer targets connected to Top enriched diseases or pathways, ranked by herb count
+  const rankedTargets = [...targets].sort((a, b) => {
+    const aLinked = (a.diseases || []).some((id) => topDisSet.has(id)) ? 1 : 0;
+    const bLinked = (b.diseases || []).some((id) => topDisSet.has(id)) ? 1 : 0;
+    return bLinked - aLinked || b.herbNames.length - a.herbNames.length || b.compoundIds.length - a.compoundIds.length;
+  });
+  const topTargets = rankedTargets.slice(0, limits.targets);
+  const topTargetSet = new Set(topTargets.map((t) => t.id));
+
+  // Prefer compounds hitting topTargets, while covering each herb
+  const rankedComps = [...comps].sort((a, b) => {
+    const aHit = Object.keys(a.targets || {}).filter((tid) => topTargetSet.has(tid) && a.targets[tid] >= state.minConfidence).length;
+    const bHit = Object.keys(b.targets || {}).filter((tid) => topTargetSet.has(tid) && b.targets[tid] >= state.minConfidence).length;
+    return bHit - aHit || b.herbNames.length - a.herbNames.length;
+  });
+  const topComps = rankedComps.slice(0, limits.compounds);
+  const topCompSet = new Set(topComps.map((c) => c.id));
+
+  const nodes = [];
+  const edges = [];
+  const nodeSet = new Set();
+  const addNode = (node) => {
+    if (nodeSet.has(node.key)) return;
+    nodeSet.add(node.key);
+    nodes.push(node);
+  };
+
+  state.activeHerbs.forEach((h) => {
+    addNode({ key: `herb:${h.id}`, id: h.id, type: "herb", label: h.name, data: h });
+    (h.compounds || []).forEach((cid) => {
+      if (!topCompSet.has(cid)) return;
+      const c = compoundsById[cid];
+      addNode({ key: `compound:${cid}`, id: cid, type: "compound", label: truncateText(c.cn || c.name, 20), data: c });
+      edges.push({ source: `herb:${h.id}`, target: `compound:${cid}`, label: "contains", score: "" });
+    });
+  });
+
+  topComps.forEach((c) => {
+    Object.entries(c.targets || {}).forEach(([tid, sc]) => {
+      if (sc < state.minConfidence || !topTargetSet.has(tid)) return;
+      const t = targetsById[tid];
+      addNode({ key: `target:${tid}`, id: tid, type: "target", label: t.symbol, data: { ...t, score: sc } });
+      edges.push({ source: `compound:${c.id}`, target: `target:${tid}`, label: "targets", score: sc });
+    });
+  });
+
+  topTargets.forEach((t) => {
+    (t.pathways || []).forEach((pid) => {
+      if (!topPathSet.has(pid)) return;
+      const p = pathwaysById[pid];
+      addNode({ key: `pathway:${pid}`, id: pid, type: "pathway", label: truncateText(p.cn, 14), data: p });
+      edges.push({ source: `target:${t.id}`, target: `pathway:${pid}`, label: "enriched", score: "" });
+    });
+    (t.diseases || []).forEach((did) => {
+      if (!topDisSet.has(did)) return;
+      const d = disByIdLocal.get(did);
+      addNode({ key: `disease:${did}`, id: did, type: "disease", label: truncateText(d.cn || d.name, 16), data: d });
+      edges.push({ source: `target:${t.id}`, target: `disease:${did}`, label: "associated", score: Number(d.zScore.toFixed(2)) });
     });
   });
 
   state.network = { nodes, edges };
+
+  const scopeEl = $("#networkScopeNote");
+  if (scopeEl) {
+    scopeEl.textContent = `当前画布展示核心子网（${state.activeHerbs.length} 药材 · ${topComps.length}/${comps.length} 成分 · ${topTargets.length}/${targets.length} 靶点 · ${topPathways.length} 通路 · ${topDiseases.length}/${diseases.length} 富集疾病）；完整网络共 ${fullNodes.length} 个节点、${fullEdges.length} 条边，可下方一键导出全量 CSV / GraphML。`;
+  }
 }
 
 function renderNetwork() {
   const svg = $("#networkSvg");
-  const width = svg.clientWidth || 900;
-  const height = 520;
+  const width = Math.max(820, svg.clientWidth || 920);
   const columns = ["herb", "compound", "target", "pathway", "disease"];
-  const xMap = { herb: 70, compound: 245, target: 430, pathway: 615, disease: 785 };
   const grouped = Object.fromEntries(columns.map((type) => [type, state.network.nodes.filter((node) => node.type === type)]));
+  const maxCol = Math.max(1, ...columns.map((c) => grouped[c].length));
+  const height = Math.max(520, maxCol * 28 + 64);
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  svg.style.height = `${height}px`;
+
+  const xMap = {
+    herb: 42,
+    compound: Math.round(width * 0.23),
+    target: Math.round(width * 0.48),
+    pathway: Math.round(width * 0.68),
+    disease: width - 38
+  };
   const positions = new Map();
 
   columns.forEach((type) => {
     const list = grouped[type];
-    const step = height / (list.length + 1);
+    const step = (height - 48) / (list.length + 1);
     list.forEach((node, index) => {
-      const x = Math.min(width - 90, xMap[type] || 80);
-      const y = Math.max(36, Math.min(height - 36, step * (index + 1)));
+      const x = xMap[type] || 60;
+      const y = 24 + step * (index + 1);
       positions.set(node.key, { x, y });
     });
   });
@@ -701,9 +1161,9 @@ function renderNetwork() {
     const textX = node.type === "disease" ? -12 : 12;
     const anchor = node.type === "disease" ? "end" : "start";
     return `
-      <g class="node" data-key="${node.key}" transform="translate(${pos.x},${pos.y})" tabindex="0">
-        <circle r="8" fill="${fill}"></circle>
-        <text x="${textX}" y="4" text-anchor="${anchor}">${node.label}</text>
+      <g class="node" data-key="${escapeHtml(node.key)}" transform="translate(${pos.x},${pos.y})" tabindex="0">
+        <circle r="7.5" fill="${fill}"></circle>
+        <text x="${textX}" y="4" text-anchor="${anchor}">${escapeHtml(node.label)}</text>
       </g>
     `;
   }).join("");
@@ -732,18 +1192,43 @@ function nodeColor(type) {
 }
 
 function renderNodeDetails(key) {
-  const node = state.network.nodes.find((item) => item.key === key);
+  const node = state.network.nodes.find((item) => item.key === key) || state.fullNetwork.nodes.find((item) => item.key === key);
   if (!node) return;
-  const related = state.network.edges.filter((edge) => edge.source === key || edge.target === key);
+  const related = state.fullNetwork.edges.filter((edge) => edge.source === key || edge.target === key);
+  const fieldNames = {
+    name: "英文/原名",
+    cn: "中文名",
+    pinyin: "拼音",
+    latin: "拉丁名",
+    nature: "药性",
+    flavors: "五味",
+    meridians: "归经",
+    effects: "功效/分类",
+    caution: "用药警示",
+    ob: "OB (%)",
+    dl: "DL",
+    symbol: "HGNC 基因符号",
+    score: "最高靶点置信度",
+    zScore: "特异度富集 Z",
+    pValue: "超几何 P 值",
+    fdr: "BH-FDR",
+    fold: "富集倍数",
+    hits: "命中靶点数",
+    bgCount: "背景靶点数",
+    herbs: "主要贡献药味",
+    targets: "命中靶点",
+    externalIds: "外部数据库 ID"
+  };
+
   const dataRows = Object.entries(node.data)
-    .filter(([field, value]) => field !== "sourceDetails" && (typeof value !== "object" || Array.isArray(value) || field === "externalIds"))
-    .slice(0, 8)
-    .map(([field, value]) => `<div><strong>${field}</strong><br>${formatDetailValue(field, value)}</div>`)
+    .filter(([field, value]) => field in fieldNames && value !== undefined && value !== null && String(value).length)
+    .slice(0, 9)
+    .map(([field, value]) => `<div><strong>${fieldNames[field]}</strong><br>${formatDetailValue(field, value)}</div>`)
     .join("");
 
   $("#nodeDetails").innerHTML = `
-    <div class="panel-title">${node.label}</div>
-    <p>${nodeTypeName(node.type)} · 关联边 ${related.length} 条</p>
+    <div class="panel-title">${escapeHtml(node.data.label || node.label)}</div>
+    <p>${nodeTypeName(node.type)} · 完整网络关联边 ${related.length} 条</p>
     <div class="detail-list">${dataRows}</div>
   `;
 }
@@ -751,11 +1236,13 @@ function renderNodeDetails(key) {
 function formatDetailValue(field, value) {
   if (field === "externalIds" && value && typeof value === "object") {
     return Object.entries(value)
-      .map(([source, id]) => `${source}: ${Array.isArray(id) ? id.slice(0, 4).join("、") : id}`)
+      .map(([source, id]) => `${escapeHtml(source)}: ${escapeHtml(Array.isArray(id) ? id.slice(0, 3).join("、") : id)}`)
       .join("<br>");
   }
-  const text = Array.isArray(value) ? value.join("、") : String(value ?? "");
-  return text.length > 180 ? `${text.slice(0, 180)}...` : text;
+  if (field === "pValue" || field === "fdr") return formatP(value);
+  if (field === "zScore" || field === "fold") return Number(value).toFixed(2);
+  const text = Array.isArray(value) ? value.slice(0, 12).join("、") : String(value ?? "");
+  return escapeHtml(text.length > 180 ? `${text.slice(0, 180)}...` : text);
 }
 
 function nodeTypeName(type) {
@@ -763,60 +1250,128 @@ function nodeTypeName(type) {
 }
 
 function renderVisualPanel() {
-  if (state.visualTab === "enrichment") renderEnrichment();
-  if (state.visualTab === "compounds") renderCompoundVisual();
-  if (state.visualTab === "evidence") renderEvidenceVisual();
+  if (state.visualTab === "diseases") renderDiseaseVisual();
+  else if (state.visualTab === "enrichment") renderEnrichment();
+  else if (state.visualTab === "compounds") renderCompoundVisual();
+  else if (state.visualTab === "evidence") renderEvidenceVisual();
+}
+
+function renderDiseaseVisual() {
+  const model = getBackgroundModel();
+  const rows = selectedDiseases();
+  const top = rows.slice(0, 20);
+  const maxBar = Math.max(1, ...top.map((r) => (state.diseaseSortMode === "hits" ? r.hits : Math.max(0.2, r.zScore))));
+
+  $("#visualPanel").innerHTML = `
+    <div class="disease-toolbar">
+      <div class="segmented" aria-label="疾病排序口径">
+        <button type="button" data-disease-action="sort" data-mode="specificity" class="${state.diseaseSortMode === "specificity" ? "active" : ""}">特异度富集 Z（推荐）</button>
+        <button type="button" data-disease-action="sort" data-mode="hypergeom" class="${state.diseaseSortMode === "hypergeom" ? "active" : ""}">超几何 P 值</button>
+        <button type="button" data-disease-action="sort" data-mode="hits" class="${state.diseaseSortMode === "hits" ? "active" : ""}">命中靶点数</button>
+      </div>
+      <div class="control-row">
+        <div class="segmented" aria-label="最少命中靶点数">
+          ${[1, 2, 3].map((h) => `<button type="button" data-disease-action="min-hits" data-hits="${h}" class="${state.diseaseMinHits === h ? "active" : ""}">靶点 ≥ ${h}</button>`).join("")}
+        </div>
+        <button type="button" class="ghost-button" data-disease-action="export-csv">导出疾病富集 CSV</button>
+      </div>
+    </div>
+    <p class="hint-row">基于全库 ${model.bgHerbCount} 味活性药材背景（${model.N} 个带疾病注释靶点）：「特异度富集 Z」对槲皮素、β-谷甾醇等高频广谱成分做 IDF 与靶点数惩罚，衡量当前处方相对随机同规模组方的超额富集强度；同时给出精确超几何 P 值与 BH-FDR。高频疾病中英双语展示，其余保留英文原名。</p>
+    <div class="visual-bars">
+      ${top.slice(0, 12).map((row) => {
+        const val = state.diseaseSortMode === "hits" ? row.hits : Math.max(0, row.zScore);
+        const pct = Math.min(100, (val / maxBar) * 100);
+        return `
+          <div class="disease-bar">
+            <strong>${escapeHtml(row.label)}</strong>
+            <div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>
+            <span>Z=${row.zScore.toFixed(2)} · ${row.hits}/${row.bgCount} 靶点 · p=${formatP(row.pValue)}</span>
+          </div>
+        `;
+      }).join("") || "<p class='hint-row'>当前筛选条件下未命中疾病，可适当放宽 OB/DL 或靶点置信度阈值。</p>"}
+    </div>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>疾病（高频中英对照）</th>
+            <th>命中/背景</th>
+            <th>特异度 Z</th>
+            <th>富集倍数</th>
+            <th>超几何 P</th>
+            <th>BH-FDR</th>
+            <th>主要贡献药味</th>
+            <th>核心靶点</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${top.map((row) => `
+            <tr>
+              <td><strong>${escapeHtml(row.label)}</strong></td>
+              <td>${row.hits}/${row.bgCount}</td>
+              <td><span class="sig-badge ${row.zScore >= 1.5 ? "" : "neutral"}">${row.zScore.toFixed(2)}</span></td>
+              <td>${row.fold.toFixed(2)}x</td>
+              <td>${formatP(row.pValue)}</td>
+              <td>${formatP(row.fdr)}</td>
+              <td>${escapeHtml(row.herbs.slice(0, 4).join("、"))}${row.herbs.length > 4 ? ` 等${row.herbs.length}味` : ""}</td>
+              <td>${escapeHtml(row.targets.slice(0, 6).join(", "))}${row.targets.length > 6 ? "…" : ""}</td>
+            </tr>
+          `).join("") || `<tr><td colspan="8">当前筛选条件下没有命中疾病。</td></tr>`}
+        </tbody>
+      </table>
+    </div>
+  `;
 }
 
 function renderEnrichment() {
-  const targetCounts = countValues(selectedTargets().flatMap((target) => target.pathways || []));
-  const rows = targetCounts.map(([id, count]) => ({ ...pathwaysById[id], count })).filter((row) => row.cn || row.name).sort((a, b) => b.count - a.count);
-  const max = Math.max(1, ...rows.map((row) => row.count));
+  const rows = selectedPathways();
+  const max = Math.max(1, ...rows.map((row) => row.hitCount));
   const input = enrichmentInput();
   const job = state.enrichmentJob;
   const stale = job?.status === "done" && job.signature !== input.signature;
+  const shownGenes = input.genes.slice(0, 36);
+  const extraGenes = input.genes.length - shownGenes.length;
+
   $("#visualPanel").innerHTML = `
     <div class="enrichment-layout">
+      <section class="enrichment-run">
+        <div class="panel-title">GO / KEGG 实时富集分析</div>
+        <p class="hint-row">${escapeHtml(enrichmentBackendText())} 默认物种为人类 Homo sapiens，输入当前处方按多药共靶频次排序的标准化 HGNC 基因符号（共 ${input.genes.length} 个，置信度 ≥ ${state.minConfidence}）。</p>
+        <div class="gene-chip-row">
+          ${shownGenes.map((gene) => `<span class="chip">${escapeHtml(gene.symbol)}</span>`).join("") || "<span class='hint-row'>当前没有可提交的靶点基因。</span>"}
+          ${extraGenes > 0 ? `<span class="chip missing">+${extraGenes} 个其余靶点（提交时一并纳入）</span>` : ""}
+        </div>
+        <div class="enrichment-actions">
+          <button class="primary-button" data-enrich-action="run" ${input.genes.length < 2 || job?.status === "running" ? "disabled" : ""}>${job?.status === "running" ? "正在分析…" : "运行 GO/KEGG 富集分析"}</button>
+          <span class="hint-row">将提交 ${input.genes.length} 个人类 HGNC 基因。</span>
+        </div>
+        ${renderEnrichmentResult(job, stale)}
+      </section>
       <section>
-        <div class="panel-title">目录内通路覆盖</div>
-        <p class="hint-row">这是当前靶点落到内置通路上的计数，不是 GO/KEGG 富集 p 值。</p>
+        <div class="panel-title">内置经典通路命中概览</div>
+        <p class="hint-row">当前靶点落到内置 ${db.pathways.length} 条经典炎症/代谢/心血管 KEGG 通路上的计数；完整统计学富集请点击上方 GO/KEGG 分析。</p>
         <div class="visual-bars">
           ${rows.map((row) => `
             <div class="wide-bar">
               <strong>${escapeHtml(row.cn || row.name)}</strong>
-              <div class="bar-track"><div class="bar-fill" style="width:${(row.count / max) * 100}%"></div></div>
-              <span>${row.count} 个靶点${row.kegg ? ` · ${escapeHtml(row.kegg)}` : ""}</span>
+              <div class="bar-track"><div class="bar-fill" style="width:${(row.hitCount / max) * 100}%"></div></div>
+              <span>${row.hitCount} 个靶点${row.kegg ? ` · ${escapeHtml(row.kegg)}` : ""}</span>
             </div>
-          `).join("") || "<p class='hint-row'>当前处方没有落到内置通路上的靶点。</p>"}
+          `).join("") || "<p class='hint-row'>当前处方未命中内置经典通路。</p>"}
         </div>
-      </section>
-      <section class="enrichment-run">
-        <div class="panel-title">GO / KEGG 富集</div>
-        <p class="hint-row">${escapeHtml(enrichmentBackendText())} 默认物种是人类 Homo sapiens，输入是当前处方网络里置信度不低于 ${state.minConfidence} 的基因符号。</p>
-        <div class="gene-chip-row">${input.genes.map((gene) => `<span class="chip">${escapeHtml(gene.symbol)}</span>`).join("") || "<span class='hint-row'>当前没有可提交的靶点基因。</span>"}</div>
-        <div class="enrichment-actions">
-          <button class="primary-button" data-enrich-action="run" ${input.genes.length < 2 || job?.status === "running" ? "disabled" : ""}>${job?.status === "running" ? "正在分析…" : "运行 GO/KEGG 分析"}</button>
-          <span class="hint-row">将提交 ${input.genes.length} 个基因。</span>
-        </div>
-        ${renderEnrichmentResult(job, stale)}
       </section>
     </div>
   `;
 }
 
 function enrichmentInput() {
-  const genes = selectedTargets().map((target) => {
-    const compoundIds = target.compoundIds || [];
-    const compounds = compoundIds.map((id) => compoundsById[id]).filter(Boolean);
-    const herbs = state.activeHerbs.filter((herb) => (herb.compounds || []).some((id) => compoundIds.includes(id)));
-    return {
-      symbol: target.symbol,
-      name: target.name,
-      score: target.score,
-      compounds: compounds.map((compound) => compound.name),
-      herbs: herbs.map((herb) => herb.name)
-    };
-  }).filter((gene) => gene.symbol);
+  const genes = selectedTargets().map((target) => ({
+    symbol: target.symbol,
+    name: target.name,
+    score: target.score,
+    compounds: (target.compoundIds || []).map((id) => compoundsById[id]?.name).filter(Boolean),
+    herbs: target.herbNames || []
+  })).filter((gene) => gene.symbol);
   const unique = [];
   const seen = new Set();
   genes.forEach((gene) => {
@@ -838,15 +1393,15 @@ async function detectEnrichmentBackend() {
     const response = await fetch("/api/enrichment");
     const type = response.headers.get("content-type") || "";
     if (!response.ok || !type.includes("json")) {
-      state.enrichmentBackend = { available: false, mode: "gprofiler", reason: "当前页面没有本地 R 服务。点击分析会请求公开的 g:Profiler，不会编造富集结果。" };
+      state.enrichmentBackend = { available: false, mode: "gprofiler", reason: "静态站点模式：点击分析会实时调用公开 g:Profiler API 做真实 GO/KEGG 富集。" };
       return;
     }
     const payload = await response.json();
     state.enrichmentBackend = payload.available
       ? { available: true, mode: "clusterProfiler", reason: payload.reason }
-      : { available: false, mode: "gprofiler", reason: `${payload.reason} 点击分析会改用公开的 g:Profiler。` };
+      : { available: false, mode: "gprofiler", reason: `${payload.reason} 点击分析会改用公开 g:Profiler API。` };
   } catch (error) {
-    state.enrichmentBackend = { available: false, mode: "gprofiler", reason: "没有连上本地富集服务。点击分析会请求公开的 g:Profiler。" };
+    state.enrichmentBackend = { available: false, mode: "gprofiler", reason: "静态站点模式：点击分析会实时调用公开 g:Profiler API。" };
   }
 }
 
@@ -940,7 +1495,7 @@ async function fetchGProfiler(input) {
   const result = {
     engine: "gprofiler",
     engineDetail: "https://biit.cs.ut.ee/gprofiler/api/gost/profile",
-    fallbackReason: "静态页面或本地 R 不可用，结果来自公开 g:Profiler。",
+    fallbackReason: "静态站点模式，结果来自公开 g:Profiler。",
     organism: "Homo sapiens",
     organismCode: "hsapiens",
     idMapping: "g:Profiler 接受 HGNC 符号，并在 genes_metadata 中返回 Ensembl 映射。",
@@ -957,7 +1512,7 @@ async function fetchGProfiler(input) {
     go: significant.filter((row) => String(row.source).startsWith("GO:")).map(toTerm),
     kegg: significant.filter((row) => row.source === "KEGG").map(toTerm),
     plots: {},
-    notes: [`g:Profiler 数据版本 ${meta.version || "未知"}。图由浏览器按返回的 p 值和基因重叠绘制，不是 clusterProfiler 出图。`],
+    notes: [`g:Profiler 数据版本 ${meta.version || "未知"}。`],
     input
   };
   ensureClientPlots(result);
@@ -1084,7 +1639,7 @@ function renderEnrichmentResult(job, stale) {
       <table>
         <thead><tr><th>ID</th><th>名称</th><th>p</th><th>校正 p</th><th>基因数</th><th>基因</th></tr></thead>
         <tbody>
-          ${rows.slice(0, 12).map((term) => `<tr><td>${escapeHtml(term.id)}</td><td>${escapeHtml(term.name)}</td><td>${formatP(term.pValue)}</td><td>${formatP(term.pAdjust)}</td><td>${term.geneCount}</td><td>${escapeHtml((term.genes || []).join(", "))}</td></tr>`).join("") || `<tr><td colspan="6">没有达到阈值的条目</td></tr>`}
+          ${rows.slice(0, 12).map((term) => `<tr><td>${escapeHtml(term.id)}</td><td>${escapeHtml(term.name)}</td><td>${formatP(term.pValue)}</td><td>${formatP(term.pAdjust)}</td><td>${term.geneCount}</td><td>${escapeHtml((term.genes || []).slice(0, 10).join(", "))}</td></tr>`).join("") || `<tr><td colspan="6">没有达到阈值的条目</td></tr>`}
         </tbody>
       </table>
     </div>
@@ -1138,23 +1693,18 @@ function downloadEnrichment(kind) {
     return;
   }
   if (kind === "metadata") {
-    const formula = db.formulas.find((item) => item.id === state.formulaId);
     downloadFile("tcm-enrichment-metadata.json", JSON.stringify({
       generatedAt: new Date().toISOString(),
       retrievedAt: result.retrievedAt,
-      formula: formula ? { id: formula.id, name: formula.name, source: formula.source } : null,
-      confidenceThreshold: state.minConfidence,
+      formula: activeFormulaLabel(),
+      screening: { minOb: state.minOb, minDl: state.minDl, keepMarkers: state.keepMarkers, minConfidence: state.minConfidence },
       engine: result.engine,
       engineDetail: result.engineDetail,
       fallbackReason: result.fallbackReason,
       organism: result.organism,
-      organismCode: result.organismCode,
-      idMapping: result.idMapping,
       adjustment: result.adjustment,
-      packages: result.packages,
       databaseSources: result.databaseSources,
       submittedGenes: job.input.genes.map((gene) => gene.symbol),
-      geneSources: job.input.genes,
       mapped: result.mapped,
       unmapped: result.unmapped,
       notes: result.notes
@@ -1164,35 +1714,46 @@ function downloadEnrichment(kind) {
 
 function termsToCsv(terms) {
   const header = ["id", "name", "ontology", "pValue", "pAdjust", "qValue", "geneCount", "geneRatio", "bgRatio", "genes"];
-  const rows = terms.map((term) => header.map((key) => key === "genes" ? (term.genes || []).join("|") : term[key]));
+  const rows = terms.map((term) => header.map((key) => (key === "genes" ? (term.genes || []).join("|") : term[key])));
   return [header, ...rows].map((row) => row.map(csvCell).join(",")).join("\n");
 }
 
 function renderCompoundVisual() {
-  const compounds = selectedCompounds().sort((a, b) => b.ob - a.ob);
+  const all = selectedCompounds();
+  const top = [...all]
+    .sort((a, b) => (Number(b.ob) || -1) - (Number(a.ob) || -1))
+    .slice(0, 30);
   $("#visualPanel").innerHTML = `
+    <p class="hint-row">当前处方共筛选出 ${all.length} 个候选活性成分（OB ≥ ${state.minOb}%、DL ≥ ${state.minDl}${state.keepMarkers ? "，含药典指标成分" : ""}），以下展示按口服生物利用度 (OB) 排序的前 ${top.length} 个。</p>
     <div class="visual-bars">
-      ${compounds.map((compound) => `
-        <div class="wide-bar">
-          <strong>${compound.cn}</strong>
-          <div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, compound.ob)}%"></div></div>
-          <span>OB ${compound.ob}% · DL ${compound.dl}</span>
-        </div>
-      `).join("")}
+      ${top.map((compound) => {
+        const obVal = Number.isFinite(Number(compound.ob)) ? Number(compound.ob) : null;
+        const dlVal = Number.isFinite(Number(compound.dl)) ? Number(compound.dl) : null;
+        const widthPct = obVal != null ? Math.min(100, Math.max(0, obVal)) : 0;
+        const label = compound.cn && compound.cn !== compound.name ? `${compound.cn} (${compound.name})` : compound.name;
+        return `
+          <div class="wide-bar">
+            <strong>${escapeHtml(truncateText(label, 28))}</strong>
+            <div class="bar-track"><div class="bar-fill" style="width:${widthPct}%"></div></div>
+            <span>OB ${obVal != null ? `${obVal}%` : "NA"} · DL ${dlVal != null ? dlVal : "NA"}</span>
+          </div>
+        `;
+      }).join("") || "<p class='hint-row'>当前条件下无符合 ADME 阈值的成分。</p>"}
     </div>
   `;
 }
 
 function renderEvidenceVisual() {
-  const rows = countValues(state.activeHerbs.flatMap((herb) => herb.sources));
+  const rows = countValues(state.activeHerbs.flatMap((herb) => herb.sources || []));
   const max = Math.max(1, ...rows.map(([, value]) => value));
   $("#visualPanel").innerHTML = `
+    <p class="hint-row">当前处方 ${state.activeHerbs.length} 味药在四大权威中医药数据库中的实测覆盖情况：</p>
     <div class="visual-bars">
       ${rows.map(([source, count]) => `
         <div class="wide-bar">
-          <strong>${source}</strong>
+          <strong>${escapeHtml(source)}</strong>
           <div class="bar-track"><div class="bar-fill" style="width:${(count / max) * 100}%"></div></div>
-          <span>${count} 条药材证据</span>
+          <span>${count}/${state.activeHerbs.length} 味药材覆盖</span>
         </div>
       `).join("")}
     </div>
@@ -1209,10 +1770,51 @@ function downloadFile(filename, content, type) {
   URL.revokeObjectURL(url);
 }
 
+function exportDiseasesCsv() {
+  const rows = [
+    ["disease_id", "cn", "name", "hits", "bg_targets", "specificity_z", "fold_enrichment", "p_value", "fdr", "herbs", "targets"],
+    ...selectedDiseases().map((d) => [
+      d.id, d.cn, d.name, d.hits, d.bgCount, d.zScore.toFixed(3), d.fold.toFixed(3), d.pValue, d.fdr,
+      d.herbs.join("|"), d.targets.join("|")
+    ])
+  ];
+  downloadFile("tcm-disease-enrichment.csv", rows.map((r) => r.map(csvCell).join(",")).join("\n"), "text/csv;charset=utf-8");
+  toast("已导出疾病富集分析 CSV。");
+}
+
 function exportEdgesCsv() {
-  const rows = [["source", "target", "relation", "score"], ...state.network.edges.map((edge) => [edge.source, edge.target, edge.label, edge.score])];
+  const nodeMap = new Map(state.fullNetwork.nodes.map((n) => [n.key, n]));
+  const rows = [
+    ["source_key", "source_label", "target_key", "target_label", "relation", "score"],
+    ...state.fullNetwork.edges.map((edge) => [
+      edge.source,
+      nodeMap.get(edge.source)?.label || edge.source,
+      edge.target,
+      nodeMap.get(edge.target)?.label || edge.target,
+      edge.label,
+      edge.score
+    ])
+  ];
   downloadFile("tcm-network-edges.csv", rows.map((row) => row.map(csvCell).join(",")).join("\n"), "text/csv;charset=utf-8");
-  toast("已导出网络边 CSV。");
+  toast(`已导出完整网络边 CSV（${state.fullNetwork.edges.length} 条边）。`);
+}
+
+function exportGraphml() {
+  const nodesXml = state.fullNetwork.nodes.map((n) => `    <node id="${xmlEscape(n.key)}"><data key="d_label">${xmlEscape(n.label)}</data><data key="d_type">${xmlEscape(n.type)}</data></node>`).join("\n");
+  const edgesXml = state.fullNetwork.edges.map((e, idx) => `    <edge id="e${idx + 1}" source="${xmlEscape(e.source)}" target="${xmlEscape(e.target)}"><data key="d_rel">${xmlEscape(e.label)}</data><data key="d_score">${xmlEscape(e.score)}</data></edge>`).join("\n");
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<graphml xmlns="http://graphml.graphdrawing.org/xmlns">
+  <key id="d_label" for="node" attr.name="label" attr.type="string"/>
+  <key id="d_type" for="node" attr.name="entity_type" attr.type="string"/>
+  <key id="d_rel" for="edge" attr.name="relation" attr.type="string"/>
+  <key id="d_score" for="edge" attr.name="score" attr.type="string"/>
+  <graph id="tcm_network" edgedefault="directed">
+${nodesXml}
+${edgesXml}
+  </graph>
+</graphml>`;
+  downloadFile("tcm-network.graphml", xml, "application/xml;charset=utf-8");
+  toast("已导出 Cytoscape GraphML 文件。");
 }
 
 function csvCell(value) {
@@ -1222,48 +1824,104 @@ function csvCell(value) {
 function exportAnalysisJson() {
   const payload = {
     generatedAt: new Date().toISOString(),
-    formula: db.formulas.find((item) => item.id === state.formulaId),
+    formula: activeFormulaLabel(),
+    screening: {
+      minOb: state.minOb,
+      minDl: state.minDl,
+      keepMarkers: state.keepMarkers,
+      minConfidence: state.minConfidence,
+      diseaseSortMode: state.diseaseSortMode,
+      diseaseMinHits: state.diseaseMinHits
+    },
     herbs: state.activeHerbs,
     compounds: selectedCompounds(),
     targets: selectedTargets(),
     pathways: selectedPathways(),
     diseases: selectedDiseases(),
-    network: state.network
+    network: state.fullNetwork
   };
   downloadFile("tcm-analysis.json", JSON.stringify(payload, null, 2), "application/json;charset=utf-8");
   toast("已导出分析 JSON。");
 }
 
+function buildStandaloneSvgString() {
+  const svgEl = $("#networkSvg");
+  const clone = svgEl.cloneNode(true);
+  const w = Math.max(820, svgEl.clientWidth || 920);
+  const h = Number(String(svgEl.style.height || "520").replace("px", "")) || 520;
+  clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+  clone.setAttribute("width", String(w));
+  clone.setAttribute("height", String(h));
+  const styles = `<style>.edge{fill:none;stroke:#b8c7bf;stroke-width:1.35;opacity:.72}.node text{font:12px sans-serif;paint-order:stroke;stroke:#fff;stroke-width:4px;fill:#18241e}</style><rect width="100%" height="100%" fill="#ffffff"/>`;
+  clone.insertAdjacentHTML("afterbegin", styles);
+  return { xml: new XMLSerializer().serializeToString(clone), width: w, height: h };
+}
+
 function exportSvg() {
-  const svg = $("#networkSvg").cloneNode(true);
-  svg.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-  svg.setAttribute("width", String($("#networkSvg").clientWidth || 900));
-  svg.setAttribute("height", "520");
-  const styles = `<style>.edge{fill:none;stroke:#b8c7bf;stroke-width:1.35;opacity:.72}.node text{font:12px sans-serif;paint-order:stroke;stroke:#fff;stroke-width:4px;fill:#18241e}</style>`;
-  svg.insertAdjacentHTML("afterbegin", styles);
-  downloadFile("tcm-network.svg", new XMLSerializer().serializeToString(svg), "image/svg+xml;charset=utf-8");
-  toast("已导出网络 SVG。");
+  const { xml } = buildStandaloneSvgString();
+  downloadFile("tcm-network.svg", xml, "image/svg+xml;charset=utf-8");
+  toast("已导出网络图 SVG。");
+}
+
+function exportPng() {
+  const { xml, width, height } = buildStandaloneSvgString();
+  const scale = 2;
+  const img = new Image();
+  const blob = new Blob([xml], { type: "image/svg+xml;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  img.onload = () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = width * scale;
+    canvas.height = height * scale;
+    const ctx = canvas.getContext("2d");
+    ctx.scale(scale, scale);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(img, 0, 0, width, height);
+    URL.revokeObjectURL(url);
+    canvas.toBlob((pngBlob) => {
+      if (!pngBlob) return toast("PNG 导出失败。");
+      const pngUrl = URL.createObjectURL(pngBlob);
+      const a = document.createElement("a");
+      a.href = pngUrl;
+      a.download = "tcm-network.png";
+      a.click();
+      URL.revokeObjectURL(pngUrl);
+      toast("已导出 2x 高清网络图 PNG。");
+    }, "image/png");
+  };
+  img.onerror = () => {
+    URL.revokeObjectURL(url);
+    toast("PNG 导出失败，请改用 SVG 导出。");
+  };
+  img.src = url;
 }
 
 function exportMarkdown() {
-  const formula = db.formulas.find((item) => item.id === state.formulaId);
+  const diseases = selectedDiseases();
+  const targets = selectedTargets();
+  const compounds = selectedCompounds();
   const lines = [
-    `# ${formula?.name || "自定义处方"} 分析报告`,
+    `# ${activeFormulaLabel()} 网络药理学分析报告`,
     "",
-    `- 药味数：${state.activeHerbs.length}`,
-    `- 候选成分：${selectedCompounds().length}`,
-    `- 预测靶点：${selectedTargets().length}`,
-    `- 通路：${selectedPathways().map((item) => item.cn).join("、")}`,
-    `- 疾病关联：${selectedDiseases().map((item) => item.cn).join("、")}`,
+    `- 生成时间：${new Date().toLocaleString("zh-CN", { hour12: false })}`,
+    `- 数据底座：TCMSP (502 药材) ∪ SymMap v2.0 (698 药材) · 共 ${db.herbs.length} 味药材、${db.compounds.length} 活性成分、${db.targets.length} 人类靶点、${db.diseases.length} 种疾病`,
+    `- 筛选参数：OB ≥ ${state.minOb}% · DL ≥ ${state.minDl} · ${state.keepMarkers ? "保留药典指标成分" : "严格 ADME"} · 靶点置信度 ≥ ${state.minConfidence}`,
+    `- 汇总指标：药味 ${state.activeHerbs.length} 味 · 候选活性成分 ${compounds.length} 个 · 标准化靶点 ${targets.length} 个 · 命中疾病 ${diseases.length} 种`,
     "",
-    "## 药材",
-    ...state.activeHerbs.map((herb) => `- ${herb.name}：${herb.nature}，${(herb.flavors || []).join("/")}，归 ${(herb.meridians || []).join("、")} 经；${(herb.effects || []).join("、")}`),
+    "## 处方药材与性味归经",
+    ...state.activeHerbs.map((herb) => `- **${herb.name}**：${herb.nature}，${(herb.flavors || []).join("/") || "—"}，归 ${(herb.meridians || []).join("、") || "—"} 经；${(herb.effects || []).join("、") || "—"}${herb.caution ? `（警示：${herb.caution}）` : ""}`),
     "",
-    "## 主要靶点",
-    ...selectedTargets().map((target) => `- ${target.symbol}：${target.name}，最高置信度 ${target.score}`)
+    "## Top 15 富集疾病（按特异度 Z-score / 超几何检验）",
+    "| 疾病 | 命中/背景靶点 | 特异度 Z | 富集倍数 | 超几何 P | BH-FDR | 贡献药味 |",
+    "|---|---:|---:|---:|---:|---:|---|",
+    ...diseases.slice(0, 15).map((d) => `| ${d.label} | ${d.hits}/${d.bgCount} | ${d.zScore.toFixed(2)} | ${d.fold.toFixed(2)}x | ${formatP(d.pValue)} | ${formatP(d.fdr)} | ${d.herbs.slice(0, 4).join("、")} |`),
+    "",
+    "## Top 20 核心靶点（按共作用药味数排序）",
+    ...targets.slice(0, 20).map((t) => `- **${t.symbol}**（${t.name}）：关联 ${t.herbNames.length} 味药、${t.compoundIds.length} 个成分，最高置信度 ${t.score}`)
   ];
   downloadFile("tcm-analysis-report.md", lines.join("\n"), "text/markdown;charset=utf-8");
-  toast("已导出 Markdown 报告。");
+  toast("已导出 Markdown 分析报告。");
 }
 
 function toast(message) {
@@ -1271,7 +1929,7 @@ function toast(message) {
   el.textContent = message;
   el.classList.add("show");
   window.clearTimeout(toast.timer);
-  toast.timer = window.setTimeout(() => el.classList.remove("show"), 2200);
+  toast.timer = window.setTimeout(() => el.classList.remove("show"), 2400);
 }
 
 document.addEventListener("DOMContentLoaded", () => {

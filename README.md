@@ -19,52 +19,43 @@
 
 - [Traditional_Chinese_Medicine_全网高相关性项目清单.md](./相关性资源集/Traditional_Chinese_Medicine_全网高相关性项目清单.md)
 
-## MVP 工具网站
+## 在线工具平台（TCM Insight）
 
-在线预览：[https://11010tianyi.github.io/awesome-Traditional_Chinese_medicine/](https://11010tianyi.github.io/awesome-Traditional_Chinese_medicine/)
+在线访问：[https://11010tianyi.github.io/awesome-Traditional_Chinese_medicine/](https://11010tianyi.github.io/awesome-Traditional_Chinese_medicine/)
 
 GitHub Pages 部署的是 `app/` 静态站点。自定义处方在线上版本会保存在浏览器本地，不会写回仓库；本地 `npm run dev` 仍可写入 `app/data/custom-formulas.json`。
 
-已内置一个可运行的浏览器端 MVP：
+本地启动：
 
 ```bash
 npm run dev
 ```
 
-运行后访问终端输出的本地地址。当前版本包含：
+运行后访问终端输出的本地地址。当前真实可用版包含：
 
-- 统一查询：药材、方剂、成分、靶点、疾病、通路一框检索。
-- 分类浏览：首页只展示部分热门结果，点击“查看更多”进入方剂、药材、成分、靶点、通路、疾病分栏浏览。
-- 处方分析：识别药味，统计药性、五味、归经，生成核心药对。
-- 手动处方：可把当前处方组成保存为自定义方剂，并持久写入 `app/data/custom-formulas.json`。
-- 网络药理学：生成药材-成分-靶点-通路-疾病关系网络，并支持靶点置信度筛选。
-- 可视化：目录通路覆盖、GO/KEGG 富集、成分 ADME、数据源证据分布。本地 `npm run dev` 会用 R/clusterProfiler 做人类 GO/KEGG；GitHub Pages 没有 R，点击分析时改用公开的 g:Profiler。两者都只展示服务实际返回的条目。
-- 导出：网络边 CSV、分析 JSON、网络 SVG、Markdown 报告。
+- 统一查询与分页分类浏览：718 味药材（TCMSP 502 ∪ SymMap v2.0 698 并集）、53 首经典方剂、1,750 个活性成分、521 个人类 HGNC 标准化靶点、414 种临床疾病（113 种高频中英双语）、13 条经典通路一框检索。
+- 处方分析：支持剂量化清洗、南北沙参/生熟地/赤白芍/苍白术等合写自动拆分与别名匹配，统计四气五味归经，基于真实共享成分与靶点生成核心药对；支持自定义处方保存。
+- 网络药理学与 ADME 筛选：支持 OB / DL 阈值、保留药典指标成分与靶点置信度（95 为实验验证靶点，70–92 为 SVM/RF 预测分数）实时过滤；自动渲染清晰核心子网并保留全量网络用于导出。
+- 疾病富集与 GO/KEGG 分析：纯前端实时计算「特异度富集 Z-score」（以全库 585 味活性药材为背景抑制槲皮素/β-谷甾醇等万金油成分偏置）与精确超几何检验 P 值 / BH-FDR，高频疾病中英双语展示；并支持本地 R/clusterProfiler 或在线 g:Profiler 实时跑 GO/KEGG 富集。
+- 完整导出：完整网络边 CSV、Cytoscape GraphML、分析 JSON、网络图 SVG / 2x 高清 PNG、疾病富集 CSV、带筛选参数与数据溯源的 Markdown 报告。
 
 ### 数据同步
 
-前端数据已从 `app.js` 拆分到 `app/data/*.json`，并提供真实来源同步脚本：
+前端数据位于 `app/data/*.json`，支持全量真实库构建与常规同步：
 
 ```bash
-npm run sync:data
+npm run sync:full   # 合并 SymMap v2.0 (698) + TCMSP (502) 全量真实网络
+npm run sync:data   # 刷新核心种子外部四库 ID
 ```
 
-当前同步器接入了：
+当前数据源覆盖：
 
-- `HERB`：`http://herb.ac.cn/chedi/api/`，回填药材、成分、靶点 ID 和详情链接。
-- `SymMap`：`http://www.symmap.org/search/` 表单接口，回填药材、成分、靶点 ID。
-- `TCMSP`：`https://old.tcmsp-e.com/tcmspsearch.php` 遗留站表格。2026-11-21 核对时，`https://www.tcmsp-e.com/tcmspsearch.php` 已变成门户页，不再返回旧检索结果；同步脚本会读取遗留站公开表单里的 token。
-- `ETCM`：`http://www.tcmip.cn:18124/home/homeEsSearch/` 与 `home_data`，只回填药材或方剂分组中的精确命中。
+- `TCMSP`（`https://old.tcmsp-e.com/tcmsp.php`）：全量 502 味药材及活性成分（OB≥30%, DL≥0.18）、成分-靶点（实验验证记 95 分，SVM/RF 预测按百分制换算）、靶点-疾病（TTD/DrugBank）真实关联。
+- `SymMap v2.0`（`http://www.symmap.org/`）：导入官方 SMHB（698 味活跃药材性味归经/别名/分类）、SMTT（20,965 人类 HGNC 基因符号标准化）及 210 味独有药材分子关联。
+- `HERB`（`http://herb.ac.cn/`）：通过公开接口及交叉索引对齐药材 HERB ID。
+- `ETCM`（`http://www.tcmip.cn/ETCM/`）：保留已校验核心药材与经典方剂精确映射。
 
-同步结果写入：
-
-- `app/data/herbs.json`
-- `app/data/compounds.json`
-- `app/data/targets.json`
-- `app/data/sources.json`
-- `app/data/sync-status.json`
-
-当前扩展同步会先合并 `scripts/catalog-seeds.mjs` 中的常用实体种子，再回填外部来源 ID。2026-11-21 快照包含：方剂 53 条、药材 93 条、成分 47 条、靶点 32 条、通路 13 条、疾病 7 条。相对 2026-05-16 的方剂 25、药材 58、成分 32、靶点 24，这次新增方剂 28、药材 35、成分 15、靶点 8，并补上 7 条 KEGG 通路和 2 条 MeSH 疾病。匹配明细和未命中说明在 `app/data/sync-status.json`。
+当前快照规模（2026-12-12）：方剂 53 条、药材 718 味（585 味含活性成分关联）、活性成分 1,750 个、人类标准化靶点 521 个、临床疾病 414 种（113 种高频中英对照）、内置经典通路 13 条。详细覆盖率见 `app/data/sync-status.json`。
 
 ## 快速入口
 

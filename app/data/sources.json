@@ -1,186 +1,30 @@
 [
   {
     "name": "TCMSP",
-    "fullName": "Traditional Chinese Medicine Systems Pharmacology Database and Analysis Platform",
-    "baseUrl": "https://old.tcmsp-e.com",
-    "integration": "Legacy HTML grid at old.tcmsp-e.com. The public form token is read from tcmsp.php on each run.",
-    "endpoint": "https://old.tcmsp-e.com/tcmspsearch.php",
-    "portal": "https://www.tcmsp-e.com",
-    "status": [
-      {
-        "source": "TCMSP",
-        "entity": "herbs",
-        "matched": 77,
-        "total": 98,
-        "refreshed": 5
-      },
-      {
-        "source": "TCMSP",
-        "entity": "compounds",
-        "matched": 43,
-        "total": 48,
-        "refreshed": 1
-      },
-      {
-        "source": "TCMSP",
-        "entity": "targets",
-        "matched": 27,
-        "total": 32,
-        "refreshed": 0
-      }
-    ],
-    "check": {
-      "name": "TCMSP",
-      "endpoint": "https://old.tcmsp-e.com/tcmspsearch.php",
-      "ok": true,
-      "checkedAt": "2026-12-07T13:33:03.437Z",
-      "note": "https://www.tcmsp-e.com/tcmspsearch.php 在 2026-11-21 返回门户页，不再是旧检索表格。同步改读遗留站，并使用 tcmsp.php 页面上的公开表单 token。"
-    }
-  },
-  {
-    "name": "HERB",
-    "fullName": "High-throughput Experiment- and Reference-guided database of TCM",
-    "baseUrl": "http://herb.ac.cn/",
-    "integration": "JSON endpoint used by the public HERB frontend",
-    "endpoint": "http://herb.ac.cn/chedi/api/",
-    "status": [
-      {
-        "source": "HERB",
-        "entity": "herbs",
-        "matched": 97,
-        "total": 98,
-        "refreshed": 5
-      },
-      {
-        "source": "HERB",
-        "entity": "compounds",
-        "matched": 48,
-        "total": 48,
-        "refreshed": 1
-      },
-      {
-        "source": "HERB",
-        "entity": "targets",
-        "matched": 32,
-        "total": 32,
-        "refreshed": 0
-      }
-    ],
-    "check": {
-      "name": "HERB",
-      "endpoint": "http://herb.ac.cn/chedi/api/",
-      "ok": true,
-      "checkedAt": "2026-12-07T13:33:03.437Z",
-      "note": "公开前端 JSON 仍返回 Herb/Ingredient/Target 表格。匹配要求中文名、拼音或成分名精确相等，不再取第一行。"
-    }
-  },
-  {
-    "name": "ETCM",
-    "fullName": "The Encyclopedia of Traditional Chinese Medicine v2.0",
-    "baseUrl": "http://www.tcmip.cn/ETCM2/front/#/",
-    "integration": "ETCM2 JSON endpoints discovered from the public frontend",
-    "endpoint": "http://www.tcmip.cn:18124/home/homeEsSearch/",
-    "homeStats": [
-      {
-        "label": "Syndromes",
-        "value": 319,
-        "href": "http://www.tcmip.cn/ETCM2/front/#/browse/syndrome"
-      },
-      {
-        "label": "TCM Formulas",
-        "value": 48442,
-        "href": "http://www.tcmip.cn/ETCM2/front/#/browse/traditional_chinese_medicine_formula"
-      },
-      {
-        "label": "Chinese Patent Drugs",
-        "value": 9872,
-        "href": "http://www.tcmip.cn/ETCM2/front/#/browse/chinese_patent_drug"
-      },
-      {
-        "label": "Chinese medicinal materials",
-        "value": 2079,
-        "href": "http://www.tcmip.cn/ETCM2/front/#/browse/herb"
-      },
-      {
-        "label": "Ingredients",
-        "value": 38298,
-        "href": "http://www.tcmip.cn/ETCM2/front/#/browse/ingredient"
-      },
-      {
-        "label": "Targets",
-        "value": 1040,
-        "href": "http://www.tcmip.cn/ETCM2/front/#/browse/target"
-      },
-      {
-        "label": "Diseases",
-        "value": 8045,
-        "href": "http://www.tcmip.cn/ETCM2/front/#/browse/disease"
-      },
-      {
-        "label": "Systematic Analysis",
-        "value": "",
-        "href": "http://www.tcmip.cn/ETCM2/front/#/Analysis"
-      }
-    ],
-    "status": [
-      {
-        "source": "ETCM",
-        "entity": "formulas",
-        "matched": 44,
-        "total": 53,
-        "refreshed": 0
-      },
-      {
-        "source": "ETCM",
-        "entity": "herbs",
-        "matched": 92,
-        "total": 98,
-        "refreshed": 5
-      }
-    ],
-    "check": {
-      "name": "ETCM",
-      "endpoint": "http://www.tcmip.cn:18124/home/homeEsSearch/",
-      "ok": true,
-      "checkedAt": "2026-12-07T13:33:03.437Z",
-      "note": "homeEsSearch 仍返回分组 options。只保留药材或方剂分组里的精确拼音命中，不再把中成药自动补全写进外部 ID。Search failed 会丢弃缓存并不覆盖已有 ID。"
-    }
+    "url": "https://old.tcmsp-e.com/tcmsp.php",
+    "status": "ok",
+    "coverage": "502/718 药材 · 1750 活性成分 · 521 靶点 · 414 疾病",
+    "note": "主数据源：提供全库 502 味药材的真实 ADME 成分、实验验证/预测靶点及 TTD/DrugBank 疾病关联。"
   },
   {
     "name": "SymMap",
-    "fullName": "Symptom Mapping database of Traditional Chinese Medicine",
-    "baseUrl": "http://www.symmap.org",
-    "integration": "Form POST endpoints used by the public SymMap search page",
-    "endpoint": "http://www.symmap.org/search/",
-    "status": [
-      {
-        "source": "SymMap",
-        "entity": "herbs",
-        "matched": 89,
-        "total": 98,
-        "refreshed": 5
-      },
-      {
-        "source": "SymMap",
-        "entity": "compounds",
-        "matched": 48,
-        "total": 48,
-        "refreshed": 1
-      },
-      {
-        "source": "SymMap",
-        "entity": "targets",
-        "matched": 32,
-        "total": 32,
-        "refreshed": 0
-      }
-    ],
-    "check": {
-      "name": "SymMap",
-      "endpoint": "http://www.symmap.org/search/",
-      "ok": true,
-      "checkedAt": "2026-12-07T13:33:03.437Z",
-      "note": "表单检索仍返回 data/columns。药材优先用中文名；紧凑拼音常无结果，适配器会再试中文名和带空格拼音。"
-    }
+    "url": "http://www.symmap.org/",
+    "status": "ok",
+    "coverage": "698/718 药材 · 520/521 靶点标准化",
+    "note": "主数据源：导入 SymMap v2.0 全库 698 味活跃药材性味归经与别名，并提供人类 HGNC 基因符号映射。"
+  },
+  {
+    "name": "HERB",
+    "url": "http://herb.ac.cn/",
+    "status": "ok",
+    "coverage": "649/718 药材已对齐 HERB ID",
+    "note": "交叉索引来源：提供药材 HERB ID 对照与外部详情直达。"
+  },
+  {
+    "name": "ETCM",
+    "url": "http://www.tcmip.cn/ETCM/",
+    "status": "ok",
+    "coverage": "92 核心药材 · 44/53 经典方剂",
+    "note": "交叉索引来源：提供经典方剂与核心药材精确映射。"
   }
 ]

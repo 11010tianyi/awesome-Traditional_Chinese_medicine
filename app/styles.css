@@ -717,14 +717,94 @@ textarea {
 
 .network-panel {
   min-height: 520px;
-  overflow: hidden;
+  overflow: auto;
   background: linear-gradient(180deg, #ffffff, #f7fbf9);
 }
 
 #networkSvg {
   display: block;
   width: 100%;
-  height: 520px;
+  min-height: 520px;
+}
+
+.network-controls {
+  gap: 8px;
+}
+
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-soft);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.filter-chip input[type="number"] {
+  width: 56px;
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+}
+
+.filter-chip input[type="range"] {
+  width: 96px;
+}
+
+.checkbox-chip {
+  cursor: pointer;
+}
+
+.disease-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.disease-bar {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr) 170px;
+  gap: 12px;
+  align-items: center;
+  min-height: 32px;
+}
+
+.disease-bar strong {
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.disease-bar .bar-fill {
+  background: linear-gradient(90deg, #b85648, #a64235);
+}
+
+.disease-bar span {
+  color: var(--muted);
+  font-size: 12px;
+  text-align: right;
+}
+
+.sig-badge {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #164b37;
+  background: #dff3e8;
+}
+
+.sig-badge.neutral {
+  color: var(--muted);
+  background: #edf1ee;
 }
 
 .edge {
@@ -835,7 +915,7 @@ textarea {
 
 .export-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -932,8 +1012,13 @@ textarea {
     grid-template-columns: 1fr;
   }
 
-  .wide-bar {
+  .wide-bar,
+  .disease-bar {
     grid-template-columns: 1fr;
     gap: 6px;
+  }
+
+  .disease-bar span {
+    text-align: left;
   }
 }

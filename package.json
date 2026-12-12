@@ -2,10 +2,11 @@
   "name": "awesome-traditional-chinese-medicine",
   "version": "0.1.0",
   "private": true,
-  "description": "TCM knowledge search, prescription analysis, network pharmacology and visualization MVP.",
+  "description": "TCM knowledge search, prescription analysis, network pharmacology and disease enrichment platform.",
   "scripts": {
     "dev": "node server.mjs",
     "start": "node server.mjs",
-    "sync:data": "node scripts/sync-real-data.mjs"
+    "sync:data": "node scripts/sync-real-data.mjs",
+    "sync:full": "node scripts/build-real-catalog.mjs"
   }
 }
