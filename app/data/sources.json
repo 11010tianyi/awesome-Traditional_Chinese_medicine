@@ -10,7 +10,7 @@
     "name": "Open Targets",
     "url": "https://platform.opentargets.org/",
     "status": "ok",
-    "coverage": "345/518 临床疾病（MONDO/EFO） · 5376 个高置信人类疾病基因",
+    "coverage": "345/518 临床疾病（MONDO/EFO） · 5229 个高置信人类疾病基因",
     "note": "主疾病靶点底座：聚合 ClinVar/GWAS/ChEMBL/Reactome 人类证据，大幅补强疾病分析与处方-疾病 Venn 交集的疾病基因背景，并支持前端实时检索任意疾病。"
   },
   {

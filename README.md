@@ -1,12 +1,12 @@
 # Awesome Traditional Chinese Medicine
 
-> 中医药基础药物信息查询、处方分析、疾病分析、处方-疾病对应分析、网络药理学、知识图谱与可视化相关数据库、网站、开源工具索引，以及正式发布的 **TCM Insight v1.2.0** 在线工作台。  
-> 最近更新：2026-12-13（`v1.2.0` 正式发版）。已排除用户指定的 `salahalsh/NeXus`，并优先收录可直接访问、可复用或可二次开发的资源。
+> 中医药基础药物信息查询、处方分析、疾病分析、处方-疾病对应分析、网络药理学、知识图谱与可视化相关数据库、网站、开源工具索引，以及正式发布的 **TCM Insight v1.2.1** 在线工作台。  
+> 最近更新：2026-12-13（`v1.2.1` 正式发版）。已排除用户指定的 `salahalsh/NeXus`，并优先收录可直接访问、可复用或可二次开发的资源。
 
 ## 文档导航
 
-- **在线工作台（v1.2.0）**：[https://11010tianyi.github.io/awesome-Traditional_Chinese_medicine/](https://11010tianyi.github.io/awesome-Traditional_Chinese_medicine/)
-- **版本开发文档**：[docs/v1.2.0-开发文档.md](./docs/v1.2.0-开发文档.md)（B 档全量 ADME/人类靶点 + Open Targets 疾病基因 + 科研级 Venn 图） · [docs/v1.1.0-开发文档.md](./docs/v1.1.0-开发文档.md) · [docs/v1.0.1-开发文档.md](./docs/v1.0.1-开发文档.md) · [docs/v1.0.0-开发文档.md](./docs/v1.0.0-开发文档.md)
+- **在线工作台（v1.2.1）**：[https://11010tianyi.github.io/awesome-Traditional_Chinese_medicine/](https://11010tianyi.github.io/awesome-Traditional_Chinese_medicine/)
+- **版本开发文档**：[docs/v1.2.1-开发文档.md](./docs/v1.2.1-开发文档.md)（Open Targets 无偏静态口径 + 一键实时全量 Top 1000 拉取） · [docs/v1.2.0-开发文档.md](./docs/v1.2.0-开发文档.md) · [docs/v1.1.0-开发文档.md](./docs/v1.1.0-开发文档.md) · [docs/v1.0.1-开发文档.md](./docs/v1.0.1-开发文档.md) · [docs/v1.0.0-开发文档.md](./docs/v1.0.0-开发文档.md)
 - **用户使用文档**：[docs/用户使用文档.md](./docs/用户使用文档.md)（各模块操作指南、算法数学原理与原始数据溯源）
 - **全网高相关性清单**：[相关性资源集/Traditional_Chinese_Medicine_全网高相关性项目清单.md](./相关性资源集/Traditional_Chinese_Medicine_全网高相关性项目清单.md)
 
@@ -16,7 +16,7 @@
 1. **高质量中医药资源索引与选型基线**（涵盖 `TCMSP`、`SymMap`、`Open Targets`、`HERB`、`ETCM`、`KEGG`、`BATMAN-TCM` 及主流开源网络药理工具）；
 2. **TCM Insight v1.2.0 真实可用在线平台**：围绕 `方剂 / 药材 / 活性成分（完整 10 项 ADME） / 人类靶点 / KEGG 通路 / 临床疾病（TCMSP + Open Targets）` 六层实体提供纯前端全量查询、处方分析、疾病分析、处方-疾病交集对应分析、网络药理与富集可视化。
 
-## 在线工具平台（TCM Insight v1.2.0）
+## 在线工具平台（TCM Insight v1.2.1）
 
 在线访问：[https://11010tianyi.github.io/awesome-Traditional_Chinese_medicine/](https://11010tianyi.github.io/awesome-Traditional_Chinese_medicine/)
 
@@ -32,7 +32,7 @@ npm run dev
 
 - **统一查询与分页分类浏览**：718 味药材（TCMSP 502 ∪ SymMap v2.0 698 并集，651 味含活性成分，**0 缺药性/五味/归经/功效**）、53 首经典方剂（0 未匹配药味）、**6,738 个 B 档去重活性成分（6,735 个含完整 10 项 ADME/Lipinski 指标）**、**1,313 个人类 HGNC 标准化药物靶点（0 缺 UniProt ID）**、**372/373 条官方 KEGG 人类通路**、**518 种临床疾病**（126 种高频中英对照，**345 种已接入 Open Targets Platform 共 5,376 个高置信人类疾病基因**）。
 - **处方分析**：自动清洗剂量、支持南北沙参/生熟地/赤白芍/苍白术合写拆分与别名匹配，统计四气五味归经并基于真实共享成分与靶点生成核心药对；支持自定义处方保存。
-- **疾病分析（含 Open Targets 预建 + 实时检索）**：支持 6 组临床预设、中/英文多疾病输入、全库 518 种疾病复选，以及 **浏览器实时检索 Open Targets 任意库外疾病**；支持切换疾病基因来源（`TCMSP + Open Targets` / `仅 TCMSP/TTD`）与证据分阈值（`≥0.15/0.25/0.40/0.50`），输出人类 HGNC 靶点、KEGG 通路超几何富集 Top 10 与三层映射网络（`疾病 → 靶点 → KEGG 通路`）。
+- **疾病分析（含 Open Targets 无偏预建 + 实时全量拉取）**：支持 6 组临床预设、中/英文多疾病输入、全库 518 种疾病复选，以及 **一键实时全量拉取当前所选疾病（每病最多 Top 1,000，解除静态 Top 120 上限）** 与 **浏览器实时检索 Open Targets 任意库外疾病**；支持切换疾病基因来源（`TCMSP + Open Targets` / `仅 TCMSP/TTD`）与无偏证据分阈值（静态 `≥0.25/0.40/0.50`，选择 `≥0.15` 自动触发实时全量拉取），输出人类 HGNC 靶点、KEGG 通路超几何富集 Top 10 与三层映射网络。
 - **处方-疾病对应分析（科研级 Venn 图 + 聚焦网络）**：根据当前处方主治自动推荐适配疾病组，支持自由输入、全库复选或实时加入 Open Targets 疾病；绘制 **Nature / Bioinformatics 期刊级面积比例 Venn 图**（NPG 配色、交集高亮、自动防重叠引导线、含覆盖率/Jaccard/富集倍数/超几何 P 与 Top Hub 基因，支持 **SVG 矢量** 与 **300 DPI PNG** 导出）、交集 KEGG 通路及 **4 列 / 5 列聚焦网络图**（继承 `v1.0.1` 紫红加粗通路↔疾病边与虚线回退开关）。
 - **网络药理学与完整 ADME 筛选**：前端默认 `OB ≥ 30% & DL ≥ 0.18`，拉低滑块可真解锁全量 6,738 分子与 1,313 靶点；新增 **`仅透血脑屏障 (BBB ≥ -0.3)`** 与 **`符合 Lipinski 五原则`** 筛选开关、「成分 ADME」完整 10 项药代表与 CSV 导出，以及五级串联核心子网（`药材 → 成分 → 靶点 → 通路 → 疾病`）。
 - **疾病特异度富集 & KEGG 通路富集**：
@@ -52,7 +52,7 @@ npm run sync:full                           # 合并全量 B 档成分/ADME + �
 npm run sync:data                           # 刷新核心种子外部四库 ID
 ```
 
-当前快照规模（`v1.2.0`，2026-12-13）：方剂 53 条、药材 718 味（651 味含活性成分，0 缺药性/五味/归经/功效）、B 档去重成分 6,738 个（6,735 个含完整 10 项 ADME，已合并 251 组 306 条 TCMSP 重复 `MOL_ID`）、人类标准化药物靶点 1,313 个（0 缺 UniProt ID，1,134 个含 KEGG 通路）、官方 KEGG 通路 372/373 条、临床疾病 518 种（345 种对齐 Open Targets 共补齐 5,376 个高置信人类疾病基因）。详细数据溯源与算法原理见 [docs/用户使用文档.md](./docs/用户使用文档.md)。
+当前快照规模（`v1.2.1`，2026-12-13）：方剂 53 条、药材 718 味（651 味含活性成分，0 缺药性/五味/归经/功效）、B 档去重成分 6,738 个（6,735 个含完整 10 项 ADME，已合并 251 组 306 条 TCMSP 重复 `MOL_ID`）、人类标准化药物靶点 1,313 个（0 缺 UniProt ID，1,134 个含 KEGG 通路）、官方 KEGG 通路 372/373 条、临床疾病 518 种（345 种对齐 Open Targets 无偏静态预建 `score ≥ 0.25` Top 120 共 5,229 个唯一人类疾病基因，前端支持一键实时全量拉取至 Top 1,000/病）。详细数据溯源与算法原理见 [docs/用户使用文档.md](./docs/用户使用文档.md)。
 
 ## 快速入口
 

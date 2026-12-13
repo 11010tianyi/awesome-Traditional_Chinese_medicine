@@ -62,7 +62,7 @@
       <main class="workspace">
         <header class="topbar">
           <div>
-            <p class="eyebrow">真实来源全量同步知识库 · v1.2.0 · TCMSP &amp; SymMap v2.0 &amp; Open Targets &amp; KEGG</p>
+            <p class="eyebrow">真实来源全量同步知识库 · v1.2.1 · TCMSP &amp; SymMap v2.0 &amp; Open Targets &amp; KEGG</p>
             <h2>中医药基础信息查询、处方分析和网络药理学工作台</h2>
           </div>
           <div class="run-status">
@@ -219,11 +219,12 @@
                 <option value="tcmsp">仅 TCMSP / TTD</option>
               </select>
               <select id="diseaseOtMinScore" aria-label="Open Targets 最低证据分">
-                <option value="0.25">OT 证据分 ≥ 0.25（高置信）</option>
-                <option value="0.40">OT 证据分 ≥ 0.40（极高置信）</option>
-                <option value="0.50">OT 证据分 ≥ 0.50（核心基因）</option>
-                <option value="0.15">OT 证据分 ≥ 0.15（宽覆盖）</option>
+                <option value="0.25">OT ≥ 0.25（高置信 · 静态 Top 120）</option>
+                <option value="0.40">OT ≥ 0.40（极高置信）</option>
+                <option value="0.50">OT ≥ 0.50（核心基因）</option>
+                <option value="0.15">OT ≥ 0.15（宽覆盖 · 自动实时全量）</option>
               </select>
+              <button class="ghost-button" id="diseaseOtHydrateBtn" type="button" title="实时调用 Open Targets API 拉取当前所选疾病最多 Top 1000 完整无截断基因（突破静态 Top 120 上限）">实时全量拉取 OT</button>
               <button class="ghost-button" id="toggleDiseasePickerBtn" type="button">从全库挑选疾病</button>
               <button class="primary-button" id="analyzeDiseaseBtn" type="button">
                 <span data-icon="activity"></span>
@@ -316,11 +317,12 @@
                 <option value="tcmsp">仅 TCMSP / TTD</option>
               </select>
               <select id="fdOtMinScore" aria-label="Open Targets 最低证据分">
-                <option value="0.25">OT ≥ 0.25（高置信）</option>
+                <option value="0.25">OT ≥ 0.25（高置信 · 静态 Top 120）</option>
                 <option value="0.40">OT ≥ 0.40（极高置信）</option>
-                <option value="0.50">OT ≥ 0.50（核心）</option>
-                <option value="0.15">OT ≥ 0.15（宽覆盖）</option>
+                <option value="0.50">OT ≥ 0.50（核心基因）</option>
+                <option value="0.15">OT ≥ 0.15（宽覆盖 · 自动实时全量）</option>
               </select>
+              <button class="ghost-button" id="fdOtHydrateBtn" type="button" title="实时调用 Open Targets API 拉取当前所选疾病最多 Top 1000 完整无截断基因（消除 Top 120 截断与分母偏置）">实时全量拉取 OT</button>
               <select id="fdLayoutSelect" aria-label="处方-疾病聚焦网络列数">
                 <option value="4col">4 列聚焦（处方→共享靶点→通路→疾病）</option>
                 <option value="5col">5 列完整（处方→成分→共享靶点→通路→疾病）</option>

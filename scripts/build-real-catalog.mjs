@@ -756,18 +756,10 @@ async function main() {
     if (!ot || !ot.matched || !Array.isArray(ot.targets) || !ot.targets.length) continue;
     const picked = [];
     const seenSym = new Set();
-    // 1) Top 120 high-confidence genes (score >= 0.25)
-    let highCount = 0;
+    // v1.2.1 Unbiased static prebuild: strictly Top 120 high-confidence genes (score >= 0.25) with NO selective 0.15-0.25 TCM-overlap bias.
+    // Full >=0.15 / >120 lists are fetched live on demand from Open Targets in the browser!
     for (const row of ot.targets) {
-      if (row.score >= 0.25 && highCount < 120 && !seenSym.has(row.symbol)) {
-        seenSym.add(row.symbol);
-        picked.push([row.symbol, row.score, row.name]);
-        highCount++;
-      }
-    }
-    // 2) Also retain ALL Open Targets genes that overlap our TCM drug-target universe (score >= 0.15)
-    for (const row of ot.targets) {
-      if (row.score >= 0.15 && targetMap.has(row.symbol) && !seenSym.has(row.symbol)) {
+      if (row.score >= 0.25 && picked.length < 120 && !seenSym.has(row.symbol)) {
         seenSym.add(row.symbol);
         picked.push([row.symbol, row.score, row.name]);
       }
@@ -1044,10 +1036,10 @@ async function main() {
   const compoundsWithFullAdme = compounds.filter((c) => c.mw !== undefined && c.caco2 !== undefined && c.bbb !== undefined).length;
 
   const syncStatus = {
-    version: "1.2.0",
+    version: "1.2.1",
     generatedAt,
     verifiedAt: generatedAt,
-    note: `TCM Insight v1.2.0 真实全量扩容快照：合并 SymMap v2.0（698 味活跃药材）与 TCMSP（502 味药材），补齐全部药性/归经/功效与经典拉丁名，共 ${herbs.length} 味药材（${herbsWithCompounds} 味含活性成分）；放宽构建期 ADME 裁剪（B 档）收录 TCMSP 全部有靶点分子（去重合并 ${mergedDupGroups} 组共 ${mergedExtraMolIds} 条冗余 MOL_ID），保留 ${compounds.length} 个成分并完整写入 10 项 ADME/Lipinski 指标（MW/AlogP/Hdon/Hacc/OB/DL/Caco-2/BBB/HL/FASA）；全量回收 ${targets.length} 个人类 HGNC 标准化药物靶点；接入官方 KEGG 人类通路库（${pathways.length} 条真实通路）与 Open Targets Platform 高置信疾病基因（${otMatchedDiseases}/${diseases.length} 种临床疾病共补齐 ${otUniqueDiseaseGenes} 个高置信人类疾病基因）。`,
+    note: `TCM Insight v1.2.1 真实全量无偏快照：合并 SymMap v2.0（698 味活跃药材）与 TCMSP（502 味药材），补齐全部药性/归经/功效与经典拉丁名，共 ${herbs.length} 味药材（${herbsWithCompounds} 味含活性成分）；B 档全量收录 TCMSP 有靶点分子（去重合并 ${mergedDupGroups} 组共 ${mergedExtraMolIds} 条冗余 MOL_ID），保留 ${compounds.length} 个成分并完整写入 10 项 ADME/Lipinski 指标；全量回收 ${targets.length} 个人类 HGNC 标准化药物靶点；接入官方 KEGG 人类通路库（${pathways.length} 条真实通路）与 Open Targets Platform 无偏预建高置信疾病基因（${otMatchedDiseases}/${diseases.length} 种临床疾病每病严格按 score ≥ 0.25 取 Top 120，共 ${otUniqueDiseaseGenes} 个唯一基因，前端支持一键实时全量拉取至 Top 1000 及 ≥ 0.15 阈值）。`,
     targetUniverseSize: targets.length,
     pathwayUniverseSize: targetsWithPathways,
     diseaseUniverseSize: targetsWithDiseases,
@@ -1080,7 +1072,7 @@ async function main() {
         endpoint: "https://api.platform.opentargets.org/api/v4/graphql",
         ok: true,
         checkedAt: generatedAt,
-        note: `对齐 ${otMatchedDiseases}/${diseases.length} 种临床疾病至 MONDO/EFO 标准 ID，预建 ${otUniqueDiseaseGenes} 个高置信人类疾病基因（综合证据分 ≥ 0.25 Top 120 + 全量中药靶点重叠），并支持前端实时检索任意疾病。`
+        note: `对齐 ${otMatchedDiseases}/${diseases.length} 种临床疾病至 MONDO/EFO 标准 ID，静态无偏预建 ${otUniqueDiseaseGenes} 个高置信人类疾病基因（严格 score ≥ 0.25 Top 120），前端支持一键实时全量拉取（每病最多 Top 1000，支持 ≥ 0.15 宽覆盖且无分母偏置）。`
       },
       {
         name: "SymMap",
@@ -1182,10 +1174,11 @@ async function main() {
   ];
 
   const diseaseGenesPayload = {
-    version: "1.2.0",
+    version: "1.2.1",
     source: "Open Targets Platform GraphQL v4",
     minHighScore: 0.25,
-    minOverlapScore: 0.15,
+    maxPerDisease: 120,
+    unbiased: true,
     genes: diseaseGenesDict,
     byDisease: diseaseGenesByDisease
   };

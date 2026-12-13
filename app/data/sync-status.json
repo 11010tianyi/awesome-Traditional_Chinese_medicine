@@ -1,8 +1,8 @@
 {
-  "version": "1.2.0",
-  "generatedAt": "2026-12-13T05:53:51.659Z",
-  "verifiedAt": "2026-12-13T05:53:51.659Z",
-  "note": "TCM Insight v1.2.0 真实全量扩容快照：合并 SymMap v2.0（698 味活跃药材）与 TCMSP（502 味药材），补齐全部药性/归经/功效与经典拉丁名，共 718 味药材（651 味含活性成分）；放宽构建期 ADME 裁剪（B 档）收录 TCMSP 全部有靶点分子（去重合并 251 组共 306 条冗余 MOL_ID），保留 6738 个成分并完整写入 10 项 ADME/Lipinski 指标（MW/AlogP/Hdon/Hacc/OB/DL/Caco-2/BBB/HL/FASA）；全量回收 1313 个人类 HGNC 标准化药物靶点；接入官方 KEGG 人类通路库（372 条真实通路）与 Open Targets Platform 高置信疾病基因（345/518 种临床疾病共补齐 5376 个高置信人类疾病基因）。",
+  "version": "1.2.1",
+  "generatedAt": "2026-12-13T06:44:30.631Z",
+  "verifiedAt": "2026-12-13T06:44:30.631Z",
+  "note": "TCM Insight v1.2.1 真实全量无偏快照：合并 SymMap v2.0（698 味活跃药材）与 TCMSP（502 味药材），补齐全部药性/归经/功效与经典拉丁名，共 718 味药材（651 味含活性成分）；B 档全量收录 TCMSP 有靶点分子（去重合并 251 组共 306 条冗余 MOL_ID），保留 6738 个成分并完整写入 10 项 ADME/Lipinski 指标；全量回收 1313 个人类 HGNC 标准化药物靶点；接入官方 KEGG 人类通路库（372 条真实通路）与 Open Targets Platform 无偏预建高置信疾病基因（345/518 种临床疾病每病严格按 score ≥ 0.25 取 Top 120，共 5229 个唯一基因，前端支持一键实时全量拉取至 Top 1000 及 ≥ 0.15 阈值）。",
   "targetUniverseSize": 1313,
   "pathwayUniverseSize": 1134,
   "diseaseUniverseSize": 346,
@@ -88,49 +88,49 @@
       "name": "TCMSP",
       "endpoint": "https://old.tcmsp-e.com/tcmspsearch.php",
       "ok": true,
-      "checkedAt": "2026-12-13T05:53:51.659Z",
+      "checkedAt": "2026-12-13T06:44:30.631Z",
       "note": "全量同步 502 味药材及 B 档全部有靶点分子（去重合并 251 组重复 MOL_ID，保留 10 项完整 ADME/Lipinski 指标）、成分-靶点（实验验证 95 分，SVM/RF 预测按百分制换算）、靶点-疾病关联。"
     },
     {
       "name": "Open Targets",
       "endpoint": "https://api.platform.opentargets.org/api/v4/graphql",
       "ok": true,
-      "checkedAt": "2026-12-13T05:53:51.659Z",
-      "note": "对齐 345/518 种临床疾病至 MONDO/EFO 标准 ID，预建 5376 个高置信人类疾病基因（综合证据分 ≥ 0.25 Top 120 + 全量中药靶点重叠），并支持前端实时检索任意疾病。"
+      "checkedAt": "2026-12-13T06:44:30.631Z",
+      "note": "对齐 345/518 种临床疾病至 MONDO/EFO 标准 ID，静态无偏预建 5229 个高置信人类疾病基因（严格 score ≥ 0.25 Top 120），前端支持一键实时全量拉取（每病最多 Top 1000，支持 ≥ 0.15 宽覆盖且无分母偏置）。"
     },
     {
       "name": "SymMap",
       "endpoint": "http://www.symmap.org/download/",
       "ok": true,
-      "checkedAt": "2026-12-13T05:53:51.659Z",
+      "checkedAt": "2026-12-13T06:44:30.631Z",
       "note": "导入 SymMap v2.0 官方 SMHB（698 味活跃药材）、SMTT（20,965 人类 HGNC 基因标准化）及 210 味独有药材分子关联。"
     },
     {
       "name": "UniProt / HGNC",
       "endpoint": "https://rest.uniprot.org/uniprotkb/stream",
       "ok": true,
-      "checkedAt": "2026-12-13T05:53:51.659Z",
+      "checkedAt": "2026-12-13T06:44:30.631Z",
       "note": "对照人类 Reviewed Swiss-Prot（20,281 蛋白）与 HGNC 全量标准基因表，全量回收 1313 个人类 HGNC 标准化药物靶点并剔除细菌/病毒非人类靶点。"
     },
     {
       "name": "KEGG",
       "endpoint": "https://rest.kegg.jp/list/pathway/hsa",
       "ok": true,
-      "checkedAt": "2026-12-13T05:53:51.659Z",
+      "checkedAt": "2026-12-13T06:44:30.631Z",
       "note": "同步官方人类 KEGG 通路（373 条总库中 372 条命中本项目靶点/疾病基因）及 BRITE 官方大类分类。"
     },
     {
       "name": "HERB",
       "endpoint": "http://herb.ac.cn/chedi/api/",
       "ok": true,
-      "checkedAt": "2026-12-13T05:53:51.659Z",
+      "checkedAt": "2026-12-13T06:44:30.631Z",
       "note": "对齐 649 味药材 HERB ID。"
     },
     {
       "name": "ETCM",
       "endpoint": "http://www.tcmip.cn:18124/home/homeEsSearch/",
       "ok": true,
-      "checkedAt": "2026-12-13T05:53:51.659Z",
+      "checkedAt": "2026-12-13T06:44:30.631Z",
       "note": "保留 92 味核心药材与 44 首经典方剂精确映射。"
     }
   ],
@@ -148,6 +148,6 @@
     "diseases": 518,
     "bilingualDiseases": 126,
     "otMatchedDiseases": 345,
-    "otUniqueDiseaseGenes": 5376
+    "otUniqueDiseaseGenes": 5229
   }
 }

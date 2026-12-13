@@ -59,7 +59,8 @@ const state = {
   catalogLimit: 60,
   network: { nodes: [], edges: [] },
   fullNetwork: { nodes: [], edges: [] },
-  // v1.1.0 + v1.2.0 Disease Analysis state
+  // v1.1.0 + v1.2.1 Disease Analysis & Live Open Targets Hydration state
+  otHydratedDiseases: new Set(),
   diseaseSelectedIds: [],
   diseaseMissingTerms: [],
   diseaseGeneSource: "all",
@@ -3000,9 +3001,22 @@ function bindDiseaseAndCorrespondenceEvents() {
     renderDiseaseAnalysis();
   });
 
-  $("#diseaseOtMinScore")?.addEventListener("change", (event) => {
-    state.diseaseOtMinScore = Number(event.target.value) || 0.25;
+  $("#diseaseOtMinScore")?.addEventListener("change", async (event) => {
+    const val = Number(event.target.value) || 0.25;
+    state.diseaseOtMinScore = val;
+    if (val < 0.25 && state.diseaseGeneSource !== "tcmsp") {
+      const ok = await hydrateOpenTargetsFullForDiseases(state.diseaseSelectedIds, "disease");
+      if (!ok) {
+        state.diseaseOtMinScore = 0.25;
+        event.target.value = "0.25";
+        toast("离线/网络受限无法实时拉取 0.15 完整基因，已回退至无偏静态口径 OT ≥ 0.25。");
+      }
+    }
     renderDiseaseAnalysis();
+  });
+
+  $("#diseaseOtHydrateBtn")?.addEventListener("click", () => {
+    hydrateOpenTargetsFullForDiseases(state.diseaseSelectedIds, "disease");
   });
 
   $("#otLiveDiseaseBtn")?.addEventListener("click", () => {
@@ -3018,9 +3032,22 @@ function bindDiseaseAndCorrespondenceEvents() {
     renderFormulaDiseaseAnalysis();
   });
 
-  $("#fdOtMinScore")?.addEventListener("change", (event) => {
-    state.fdOtMinScore = Number(event.target.value) || 0.25;
+  $("#fdOtMinScore")?.addEventListener("change", async (event) => {
+    const val = Number(event.target.value) || 0.25;
+    state.fdOtMinScore = val;
+    if (val < 0.25 && state.fdGeneSource !== "tcmsp") {
+      const ok = await hydrateOpenTargetsFullForDiseases(state.fdSelectedIds, "fd");
+      if (!ok) {
+        state.fdOtMinScore = 0.25;
+        event.target.value = "0.25";
+        toast("离线/网络受限无法实时拉取 0.15 完整基因，已回退至无偏静态口径 OT ≥ 0.25。");
+      }
+    }
     renderFormulaDiseaseAnalysis();
+  });
+
+  $("#fdOtHydrateBtn")?.addEventListener("click", () => {
+    hydrateOpenTargetsFullForDiseases(state.fdSelectedIds, "fd");
   });
 
   $("#fdOtLiveBtn")?.addEventListener("click", () => {
@@ -3046,6 +3073,112 @@ function bindDiseaseAndCorrespondenceEvents() {
   $("#exportFdGraphml")?.addEventListener("click", () => exportCustomGraphml(state.fdFullNetwork, "tcm-formula-disease-network.graphml"));
   $("#exportFdCsv")?.addEventListener("click", () => exportCustomEdgesCsv(state.fdFullNetwork, "tcm-formula-disease-edges.csv"));
   $("#exportFdMd")?.addEventListener("click", exportFormulaDiseaseMarkdown);
+}
+
+async function hydrateOpenTargetsFullForDiseases(diseaseIds, scope = "disease") {
+  const targetsToFetch = (diseaseIds || [])
+    .map((did) => {
+      const d = diseasesById[did];
+      const efo = d?.externalIds?.OpenTargets || db.diseaseGenes?.byDisease?.[did]?.efo;
+      return efo && !state.otHydratedDiseases.has(did) ? { did, efo, label: d?.cn || d?.name || did } : null;
+    })
+    .filter(Boolean);
+
+  if (!targetsToFetch.length) {
+    const anyHydrated = (diseaseIds || []).some((did) => state.otHydratedDiseases.has(did));
+    if (anyHydrated) toast("当前所选 Open Targets 疾病已完成实时全量拉取（无 Top 120 截断）。");
+    else toast("当前所选疾病暂无可实时拉取的 Open Targets MONDO/EFO 映射。");
+    return anyHydrated;
+  }
+
+  const btn = $(scope === "fd" ? "#fdOtHydrateBtn" : "#diseaseOtHydrateBtn");
+  const prevText = btn ? btn.textContent : "实时全量拉取 OT";
+  if (btn) { btn.disabled = true; btn.textContent = `实时拉取中 (0/${targetsToFetch.length})…`; }
+
+  const OT_API = "https://api.platform.opentargets.org/api/v4/graphql";
+  const QUERY = `query($id:String!){ disease(efoId:$id) { id name associatedTargets(page:{index:0,size:1000}) { count rows { score target { approvedSymbol approvedName } } } } }`;
+  let done = 0;
+  let success = 0;
+
+  try {
+    const fetchOne = async ({ did, efo }) => {
+      const resp = await fetch(OT_API, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query: QUERY, variables: { id: efo } })
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const dis = (await resp.json())?.data?.disease;
+      if (!dis?.associatedTargets) return;
+      const rows = (dis.associatedTargets.rows || [])
+        .filter((r) => r.target?.approvedSymbol && Number(r.score) >= 0.15)
+        .map((r) => [r.target.approvedSymbol, Math.round(Number(r.score) * 100) / 100, r.target.approvedName || r.target.approvedSymbol]);
+
+      db.diseaseGenes ||= { genes: {}, byDisease: {} };
+      db.diseaseGenes.byDisease[did] = {
+        efo: dis.id,
+        total: dis.associatedTargets.count || rows.length,
+        hydrated: true,
+        g: rows.map(([sym, sc]) => [sym, sc])
+      };
+      for (const [sym, , gname] of rows) {
+        if (!db.diseaseGenes.genes[sym]) {
+          const knownP = keggPathwaysBySymbol.get(sym) || [];
+          db.diseaseGenes.genes[sym] = { n: gname, ...(knownP.length ? { p: knownP } : {}) };
+        }
+      }
+      const dObj = diseasesById[did];
+      if (dObj) {
+        dObj.otBgCount = rows.length;
+        dObj.otTotal = dis.associatedTargets.count || rows.length;
+        dObj.otHydrated = true;
+      }
+      state.otHydratedDiseases.add(did);
+      success += 1;
+    };
+
+    // Bounded concurrency = 4 to keep browser snappy
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(4, targetsToFetch.length) }, async () => {
+      while (cursor < targetsToFetch.length) {
+        const item = targetsToFetch[cursor++];
+        try {
+          await fetchOne(item);
+        } catch (err) {
+          console.warn("OT full hydrate failed for", item.did, err);
+        }
+        done += 1;
+        if (btn) btn.textContent = `实时拉取中 (${done}/${targetsToFetch.length})…`;
+      }
+    });
+    await Promise.all(workers);
+
+    // Refresh total known human gene universe size after hydration
+    const geneSet = new Set(db.targets.map((t) => t.symbol));
+    for (const sym of Object.keys(db.diseaseGenes?.genes || {})) geneSet.add(sym);
+    allKnownHumanGenesCount = Math.max(allKnownHumanGenesCount, geneSet.size);
+
+    if (success > 0) {
+      if (scope === "fd") {
+        state.fdGeneSource = "all";
+        if ($("#fdGeneSource")) $("#fdGeneSource").value = "all";
+      } else {
+        state.diseaseGeneSource = "all";
+        if ($("#diseaseGeneSource")) $("#diseaseGeneSource").value = "all";
+      }
+      renderDiseaseAnalysis();
+      renderFormulaDiseaseAnalysis();
+      toast(`已实时全量拉取 ${success}/${targetsToFetch.length} 种疾病的 Open Targets 基因（最多 Top 1000/病，已解除 Top 120 截断）。`);
+      return true;
+    }
+    toast("实时全量拉取 Open Targets 失败，请检查网络连接。");
+    return false;
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = prevText;
+    }
+  }
 }
 
 async function searchOpenTargetsLive(rawQuery, scope = "disease") {
@@ -3074,7 +3207,7 @@ async function searchOpenTargetsLive(rawQuery, scope = "disease") {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        query: `query($id:String!){ disease(efoId:$id) { id name associatedTargets(page:{index:0,size:200}) { count rows { score target { approvedSymbol approvedName } } } } }`,
+        query: `query($id:String!){ disease(efoId:$id) { id name associatedTargets(page:{index:0,size:1000}) { count rows { score target { approvedSymbol approvedName } } } } }`,
         variables: { id: hit.id }
       })
     });
@@ -3091,8 +3224,10 @@ async function searchOpenTargetsLive(rawQuery, scope = "disease") {
     db.diseaseGenes.byDisease[liveId] = {
       efo: dis.id,
       total: dis.associatedTargets?.count || rows.length,
+      hydrated: true,
       g: rows.map(([sym, sc]) => [sym, sc])
     };
+    state.otHydratedDiseases.add(liveId);
     rows.forEach(([sym, , gname]) => {
       if (!db.diseaseGenes.genes[sym]) {
         const knownP = keggPathwaysBySymbol.get(sym) || [];
@@ -3204,14 +3339,18 @@ function getTargetsForDiseases(diseaseIds, sourceMode = "all", otMinScore = 0.25
   }
 
   // 2) Open Targets high-confidence human disease genes (when sourceMode === "all")
+  // Unbiased guard: static prebuild only contains unbiased score >= 0.25 Top 120 genes;
+  // full >= 0.15 / Top 1000 lists are used once hydrated live via Open Targets API.
   if (sourceMode !== "tcmsp" && db.diseaseGenes?.byDisease) {
     const genesDict = db.diseaseGenes.genes || {};
     for (const did of diseaseIds) {
       const otEntry = db.diseaseGenes.byDisease[did];
       if (!otEntry?.g?.length) continue;
+      const isHydrated = Boolean(otEntry.hydrated) || state.otHydratedDiseases.has(did);
+      const effectiveMin = isHydrated ? otMinScore : Math.max(0.25, otMinScore);
       const dLabel = diseasesById[did]?.cn || diseasesById[did]?.name || did;
       for (const [sym, score] of otEntry.g) {
-        if (Number(score) < otMinScore) continue;
+        if (Number(score) < effectiveMin) continue;
         let rec = bySym.get(sym);
         if (!rec) {
           const tcmT = targetsBySymbol.get(sym);
@@ -3467,7 +3606,14 @@ function renderDiseaseAnalysis() {
   const disTargets = getTargetsForDiseases(state.diseaseSelectedIds, state.diseaseGeneSource, state.diseaseOtMinScore);
   const pEnrich = enrichKeggPathwaysForTargetSet(disTargets, state.diseasePathwayCat, 10, state.diseaseGeneSource !== "tcmsp");
   const otCnt = disTargets.filter((t) => (t.geneSources || []).includes("Open Targets")).length;
-  const srcDesc = state.diseaseGeneSource === "tcmsp" ? "仅 TCMSP/TTD" : `TCMSP + Open Targets (≥${state.diseaseOtMinScore})`;
+  const otDisTotal = state.diseaseSelectedIds.filter((did) => db.diseaseGenes?.byDisease?.[did]?.efo).length;
+  const hydratedCnt = state.diseaseSelectedIds.filter((did) => state.otHydratedDiseases.has(did)).length;
+  const otModeTag = hydratedCnt > 0 && hydratedCnt >= otDisTotal
+    ? `OT 实时全量 ≥${state.diseaseOtMinScore}`
+    : hydratedCnt > 0
+      ? `OT 混合(${hydratedCnt}实时/${otDisTotal - hydratedCnt}静态) ≥${state.diseaseOtMinScore}`
+      : `OT 静态 Top120 ≥${Math.max(0.25, state.diseaseOtMinScore)}`;
+  const srcDesc = state.diseaseGeneSource === "tcmsp" ? "仅 TCMSP/TTD" : `TCMSP + ${otModeTag}`;
 
   $("#diseaseTargetsSummary").textContent = selectedDis.length
     ? `已匹配 ${selectedDis.length} 种疾病（口径：${srcDesc}），共关联 ${disTargets.length} 个人类 HGNC 标准化靶点（含 Open Targets ${otCnt} 个，其中 ${pEnrich.queryN} 个具 KEGG 注释、覆盖 ${pEnrich.all.length} 条通路）。`
@@ -3647,6 +3793,14 @@ function computeFormulaDiseaseIntersection() {
     .filter(Boolean)
     .sort((a, b) => b.sharedTargetCount - a.sharedTargetCount || b.herbNames.length - a.herbNames.length);
 
+  const fdOtDisTotal = state.fdSelectedIds.filter((did) => db.diseaseGenes?.byDisease?.[did]?.efo).length;
+  const fdHydratedCnt = state.fdSelectedIds.filter((did) => state.otHydratedDiseases.has(did)).length;
+  const fdOtLabel = fdHydratedCnt > 0 && fdHydratedCnt >= fdOtDisTotal
+    ? `OT 实时全量 ≥${state.fdOtMinScore}`
+    : fdHydratedCnt > 0
+      ? `OT 实时+静态 ≥${state.fdOtMinScore}`
+      : `OT 静态Top120 ≥${Math.max(0.25, state.fdOtMinScore)}`;
+
   return {
     formulaTargets,
     disTargets,
@@ -3668,7 +3822,7 @@ function computeFormulaDiseaseIntersection() {
       overlapP,
       universeN: N,
       topHubGenes: sharedTargets.slice(0, 7).map((t) => t.symbol),
-      sourceLabel: state.fdGeneSource === "tcmsp" ? "TCMSP / TTD" : `TCMSP + Open Targets (≥${state.fdOtMinScore})`
+      sourceLabel: state.fdGeneSource === "tcmsp" ? "TCMSP / TTD" : `TCMSP + ${fdOtLabel}`
     }
   };
 }
@@ -3826,8 +3980,8 @@ function renderVennSvg(stats, formulaName, disCount) {
     <g font-family="${fontStack}">
       <!-- Publication header -->
       <text x="18" y="25" font-size="13.5" font-weight="700" fill="#14201a">Target Intersection Venn Analysis</text>
-      <rect x="${W - 216}" y="10" width="198" height="21" rx="10.5" fill="#f1f5f3" stroke="#d3ddd8" stroke-width="0.9"/>
-      <text x="${W - 117}" y="24" text-anchor="middle" font-size="10" font-weight="600" fill="#3a5248">${xmlEscape(stats.sourceLabel || "TCMSP + Open Targets")}</text>
+      <rect x="${W - 252}" y="10" width="234" height="21" rx="10.5" fill="#f1f5f3" stroke="#d3ddd8" stroke-width="0.9"/>
+      <text x="${W - 135}" y="24" text-anchor="middle" font-size="10" font-weight="600" fill="#3a5248">${xmlEscape(stats.sourceLabel || "TCMSP + OT 静态Top120 ≥0.25")}</text>
       <line x1="16" y1="38" x2="${W - 16}" y2="38" stroke="#e8eeeb" stroke-width="1"/>
 
       <!-- Legend headers -->
@@ -4181,7 +4335,7 @@ function exportDiseaseAnalysisJson() {
   const pEnrich = enrichKeggPathwaysForTargetSet(disTargets, state.diseasePathwayCat, 20, state.diseaseGeneSource !== "tcmsp");
   downloadFile("tcm-disease-analysis.json", JSON.stringify({
     generatedAt: new Date().toISOString(),
-    version: "1.2.0",
+    version: "1.2.1",
     geneSource: state.diseaseGeneSource,
     otMinScore: state.diseaseOtMinScore,
     diseases: selectedDis,
@@ -4247,7 +4401,7 @@ function exportFormulaDiseaseMarkdown() {
     `# ${activeFormulaLabel()} × 目标疾病对应分析报告`,
     "",
     `- 生成时间：${new Date().toLocaleString("zh-CN", { hour12: false })}`,
-    `- 平台版本：TCM Insight v1.2.0`,
+    `- 平台版本：TCM Insight v1.2.1`,
     `- 处方筛选参数：OB ≥ ${state.minOb}% · DL ≥ ${state.minDl}${state.onlyBbb ? " · BBB ≥ -0.3" : ""}${state.onlyLipinski ? " · Lipinski 五原则" : ""} · ${state.keepMarkers ? "保留药典指标成分" : "严格 ADME"} · 靶点置信度 ≥ ${state.minConfidence}`,
     `- 疾病基因来源：${st.sourceLabel}`,
     `- 限定目标疾病（${disList.length} 种）：${disList.join("、")}`,
