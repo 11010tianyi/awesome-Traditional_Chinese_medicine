@@ -3,21 +3,28 @@
     "name": "TCMSP",
     "url": "https://old.tcmsp-e.com/tcmsp.php",
     "status": "ok",
-    "coverage": "502/718 药材 · 1715 成分（已去重） · 521 靶点 · 402 疾病",
-    "note": "主数据源：提供全库 502 味药材的真实 ADME 成分、实验验证/预测靶点及 TTD/DrugBank 疾病关联。"
+    "coverage": "502/718 药材 · 6738 成分（全量 B 档，含 10 项 ADME） · 1313 靶点 · 518 疾病",
+    "note": "主数据源：提供全库 502 味药材的全部有靶点活性分子与完整 ADME/Lipinski 指标、实验验证/预测靶点及 TTD/DrugBank 疾病关联。"
+  },
+  {
+    "name": "Open Targets",
+    "url": "https://platform.opentargets.org/",
+    "status": "ok",
+    "coverage": "345/518 临床疾病（MONDO/EFO） · 5376 个高置信人类疾病基因",
+    "note": "主疾病靶点底座：聚合 ClinVar/GWAS/ChEMBL/Reactome 人类证据，大幅补强疾病分析与处方-疾病 Venn 交集的疾病基因背景，并支持前端实时检索任意疾病。"
   },
   {
     "name": "SymMap",
     "url": "http://www.symmap.org/",
     "status": "ok",
-    "coverage": "698/718 药材 · 520/521 靶点标准化",
+    "coverage": "698/718 药材 · 1304/1313 靶点标准化",
     "note": "主数据源：导入 SymMap v2.0 全库 698 味活跃药材性味归经与别名，并提供人类 HGNC 基因符号映射。"
   },
   {
     "name": "KEGG",
     "url": "https://www.kegg.jp/kegg/pathway.html",
     "status": "ok",
-    "coverage": "336 条人类标准通路 · 覆盖 463/521 靶点",
+    "coverage": "372 条人类标准通路 · 覆盖 1134/1313 药物靶点及 Open Targets 疾病基因",
     "note": "主数据源：通过 rest.kegg.jp 同步人类官方 KEGG 通路、基因映射与 BRITE 分类，用于前端实时超几何富集。"
   },
   {
@@ -29,7 +36,7 @@
   },
   {
     "name": "ETCM",
-    "url": "http://www.tcmip.cn/ETCM/",
+    "url": "http://www.tcmip.cn:18124/home/homeEsSearch/",
     "status": "ok",
     "coverage": "92 核心药材 · 44/53 经典方剂",
     "note": "交叉索引来源：提供经典方剂与核心药材精确映射。"

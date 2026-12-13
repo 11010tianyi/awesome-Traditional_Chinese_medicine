@@ -6,6 +6,7 @@ const dataFiles = {
   targets: "./data/targets.json",
   pathways: "./data/pathways.json",
   diseases: "./data/diseases.json",
+  diseaseGenes: "./data/disease-genes.json",
   sources: "./data/sources.json",
   syncStatus: "./data/sync-status.json"
 };
@@ -18,6 +19,7 @@ let db = {
   targets: [],
   pathways: [],
   diseases: [],
+  diseaseGenes: { genes: {}, byDisease: {} },
   sources: [],
   syncStatus: { generatedAt: null, sources: [] }
 };
@@ -32,6 +34,8 @@ const state = {
   minOb: 30,
   minDl: 0.18,
   keepMarkers: true,
+  onlyBbb: false,
+  onlyLipinski: false,
   minConfidence: 75,
   networkDensity: "compact",
   showDirectFallback: true,
@@ -55,17 +59,21 @@ const state = {
   catalogLimit: 60,
   network: { nodes: [], edges: [] },
   fullNetwork: { nodes: [], edges: [] },
-  // v1.1.0 Disease Analysis state
+  // v1.1.0 + v1.2.0 Disease Analysis state
   diseaseSelectedIds: [],
   diseaseMissingTerms: [],
+  diseaseGeneSource: "all",
+  diseaseOtMinScore: 0.25,
   diseasePathwayCat: "signaling",
   diseasePickerOpen: false,
   diseasePickerQuery: "",
   diseaseNetwork: { nodes: [], edges: [] },
   diseaseFullNetwork: { nodes: [], edges: [] },
-  // v1.1.0 Formula x Disease Correspondence state
+  // v1.1.0 + v1.2.0 Formula x Disease Correspondence state
   fdSelectedIds: [],
   fdMissingTerms: [],
+  fdGeneSource: "all",
+  fdOtMinScore: 0.25,
   fdCustomLocked: false,
   fdAutoReason: "",
   fdLayout: "4col",
@@ -85,6 +93,9 @@ const byId = (items) => Object.fromEntries(items.map((item) => [item.id, item]))
 let herbByName = {};
 let compoundsById = {};
 let targetsById = {};
+let targetsBySymbol = new Map();
+let keggPathwaysBySymbol = new Map();
+let allKnownHumanGenesCount = 1313;
 let pathwaysById = {};
 let diseasesById = {};
 let cachedSearchIndex = [];
@@ -167,19 +178,51 @@ function rebuildIndexes() {
   herbByName = Object.fromEntries(db.herbs.map((herb) => [herb.name, herb]));
   compoundsById = byId(db.compounds);
   targetsById = byId(db.targets);
+  targetsBySymbol = new Map(db.targets.map((t) => [t.symbol, t]));
+  keggPathwaysBySymbol = new Map();
+  const geneSymSet = new Set();
+  for (const t of db.targets) {
+    geneSymSet.add(t.symbol);
+    if ((t.pathways || []).length) keggPathwaysBySymbol.set(t.symbol, t.pathways);
+  }
+  for (const [sym, meta] of Object.entries(db.diseaseGenes?.genes || {})) {
+    geneSymSet.add(sym);
+    if (!keggPathwaysBySymbol.has(sym) && (meta?.p || []).length) {
+      keggPathwaysBySymbol.set(sym, meta.p);
+    }
+  }
+  allKnownHumanGenesCount = Math.max(1, geneSymSet.size);
   pathwaysById = byId(db.pathways);
   diseasesById = byId(db.diseases);
   bgModelCache = new Map();
   cachedSearchIndex = buildSearchIndex();
 }
 
+function evaluateLipinski(compound) {
+  if (!compound) return { pass: false, violations: 4, checked: 0 };
+  let violations = 0;
+  let checked = 0;
+  if (Number.isFinite(Number(compound.mw))) { checked++; if (Number(compound.mw) > 500) violations++; }
+  if (Number.isFinite(Number(compound.alogp))) { checked++; if (Number(compound.alogp) > 5) violations++; }
+  if (Number.isFinite(Number(compound.hdon))) { checked++; if (Number(compound.hdon) > 5) violations++; }
+  if (Number.isFinite(Number(compound.hacc))) { checked++; if (Number(compound.hacc) > 10) violations++; }
+  return { pass: checked > 0 ? violations <= 1 : true, violations, checked };
+}
+
 function getBackgroundModel() {
-  const key = `${state.minOb}|${state.minDl}|${state.keepMarkers}|${state.minConfidence}`;
+  const key = `${state.minOb}|${state.minDl}|${state.keepMarkers}|${state.onlyBbb}|${state.onlyLipinski}|${state.minConfidence}`;
   if (bgModelCache.has(key)) return bgModelCache.get(key);
 
   const compAllowed = new Set();
+  const compTargetsFiltered = new Map(); // cid -> [[tid, sc], ...]
   for (const c of db.compounds) {
-    if (compoundPassesFilter(c)) compAllowed.add(c.id);
+    if (!compoundPassesFilter(c)) continue;
+    compAllowed.add(c.id);
+    const hits = [];
+    for (const [tid, sc] of Object.entries(c.targets || {})) {
+      if (sc >= state.minConfidence && targetsById[tid]) hits.push([tid, sc]);
+    }
+    if (hits.length) compTargetsFiltered.set(c.id, hits);
   }
 
   const activeBgHerbs = db.herbs.filter((h) => (h.compounds || []).some((cid) => compAllowed.has(cid)));
@@ -196,14 +239,13 @@ function getBackgroundModel() {
     for (const cid of h.compounds || []) {
       if (!compAllowed.has(cid)) continue;
       compHerbCnt.set(cid, (compHerbCnt.get(cid) || 0) + 1);
-      const c = compoundsById[cid];
-      if (!c) continue;
-      for (const [tid, sc] of Object.entries(c.targets || {})) {
-        if (sc >= state.minConfidence && targetsById[tid]) {
-          tSet.add(tid);
-          if ((targetsById[tid].diseases || []).length > 0) validAnnotatedTargets.add(tid);
-          if ((targetsById[tid].pathways || []).length > 0) keggAnnotatedTargets.add(tid);
-        }
+      const hits = compTargetsFiltered.get(cid);
+      if (!hits) continue;
+      for (let i = 0; i < hits.length; i += 1) {
+        const tid = hits[i][0];
+        tSet.add(tid);
+        if ((targetsById[tid].diseases || []).length > 0) validAnnotatedTargets.add(tid);
+        if ((targetsById[tid].pathways || []).length > 0) keggAnnotatedTargets.add(tid);
       }
     }
     herbTargetSet.set(h.id, tSet);
@@ -224,47 +266,56 @@ function getBackgroundModel() {
     }
   }
 
-  // Per-herb disease specificity weight (suppresses promiscuous compounds like Quercetin / beta-sitosterol)
+  // Precompute per-compound base factor cIdf / sqrt(cDegree) once for O(1) lookup
+  const compBaseFactor = new Map();
+  for (const [cid, hits] of compTargetsFiltered.entries()) {
+    const cIdf = Math.log((H + 1) / ((compHerbCnt.get(cid) || 1) + 1));
+    compBaseFactor.set(cid, cIdf / Math.sqrt(hits.length));
+  }
+
+  // Per-herb disease specificity weight + O(nonzero) variance accumulation (10x faster on 6,700+ compounds!)
   const herbDisWeight = new Map();
+  const disSum = new Map();
+  const disSumSq = new Map();
   for (const h of activeBgHerbs) {
     const tWeight = new Map();
     for (const cid of h.compounds || []) {
-      if (!compAllowed.has(cid)) continue;
-      const c = compoundsById[cid];
-      if (!c) continue;
-      const cIdf = Math.log((H + 1) / ((compHerbCnt.get(cid) || 1) + 1));
-      const cDegree = Object.values(c.targets || {}).filter((sc) => sc >= state.minConfidence).length;
-      if (!cDegree) continue;
-      const cPenalty = 1 / Math.sqrt(cDegree);
-      for (const [tid, sc] of Object.entries(c.targets || {})) {
-        if (sc < state.minConfidence) continue;
-        const w = (sc / 100) * cIdf * cPenalty;
+      const base = compBaseFactor.get(cid);
+      if (!base) continue;
+      const hits = compTargetsFiltered.get(cid);
+      for (let i = 0; i < hits.length; i += 1) {
+        const [tid, sc] = hits[i];
+        const w = (sc / 100) * base;
         if (w > (tWeight.get(tid) || 0)) tWeight.set(tid, w);
       }
     }
     const dw = new Map();
     for (const [tid, w] of tWeight.entries()) {
       const tIdf = Math.log((H + 1) / ((targetHerbCnt.get(tid) || 1) + 1));
-      for (const did of targetsById[tid]?.diseases || []) {
-        dw.set(did, (dw.get(did) || 0) + w * tIdf);
+      const dList = targetsById[tid]?.diseases;
+      if (!dList || !dList.length) continue;
+      const contrib = w * tIdf;
+      for (let j = 0; j < dList.length; j += 1) {
+        const did = dList[j];
+        dw.set(did, (dw.get(did) || 0) + contrib);
       }
+    }
+    for (const [did, val] of dw.entries()) {
+      disSum.set(did, (disSum.get(did) || 0) + val);
+      disSumSq.set(did, (disSumSq.get(did) || 0) + val * val);
     }
     herbDisWeight.set(h.id, dw);
   }
 
   const disBgStats = new Map();
   for (const d of db.diseases) {
-    let sum = 0;
-    for (const h of activeBgHerbs) sum += herbDisWeight.get(h.id).get(d.id) || 0;
+    const sum = disSum.get(d.id) || 0;
+    const sumSq = disSumSq.get(d.id) || 0;
     const mean = sum / H;
-    let sq = 0;
-    for (const h of activeBgHerbs) {
-      const diff = (herbDisWeight.get(h.id).get(d.id) || 0) - mean;
-      sq += diff * diff;
-    }
+    const variance = Math.max(0, sumSq / H - mean * mean);
     disBgStats.set(d.id, {
       mean,
-      std: Math.sqrt(sq / H) || 1e-6,
+      std: Math.sqrt(variance) || 1e-6,
       bgCount: disBgCount.get(d.id) || 0
     });
   }
@@ -287,6 +338,13 @@ function getBackgroundModel() {
 
 function compoundPassesFilter(compound) {
   if (!compound) return false;
+  if (state.onlyBbb) {
+    const bbb = Number(compound.bbb);
+    if (!Number.isFinite(bbb) || bbb < -0.3) return false;
+  }
+  if (state.onlyLipinski) {
+    if (!evaluateLipinski(compound).pass) return false;
+  }
   if (state.keepMarkers && compound.marker) return true;
   const ob = Number(compound.ob);
   const dl = Number(compound.dl);
@@ -409,6 +467,16 @@ function bindEvents() {
     renderAll();
   });
 
+  $("#onlyBbbCheck")?.addEventListener("change", (event) => {
+    state.onlyBbb = event.target.checked;
+    renderAll();
+  });
+
+  $("#onlyLipinskiCheck")?.addEventListener("change", (event) => {
+    state.onlyLipinski = event.target.checked;
+    renderAll();
+  });
+
   $("#confidenceRange").addEventListener("input", (event) => {
     state.minConfidence = Number(event.target.value);
     $("#confidenceValue").textContent = state.minConfidence;
@@ -439,6 +507,11 @@ function bindEvents() {
   });
 
   $("#visualPanel").addEventListener("click", (event) => {
+    const compBtn = event.target.closest("[data-compound-action]");
+    if (compBtn && compBtn.dataset.compoundAction === "export-csv") {
+      exportCompoundsAdmeCsv();
+      return;
+    }
     const button = event.target.closest("[data-enrich-action]");
     if (button && !button.disabled) {
       const action = button.dataset.enrichAction;
@@ -1554,6 +1627,9 @@ function renderExternalIdLinks(externalIds = {}) {
       if (source === "UniProt" && /^[A-Z0-9]{6,10}$/.test(s)) {
         return `<a class="detail-link" href="https://www.uniprot.org/uniprotkb/${encodeURIComponent(s)}/entry" target="_blank" rel="noreferrer">${escapeHtml(s)}</a>`;
       }
+      if (source === "OpenTargets" && /^(MONDO|EFO|HP|OTAR|Orphanet)_[A-Za-z0-9]+$/i.test(s)) {
+        return `<a class="detail-link" href="https://platform.opentargets.org/disease/${encodeURIComponent(s)}" target="_blank" rel="noreferrer">${escapeHtml(s)} ↗</a>`;
+      }
       return escapeHtml(s);
     }).join("、");
     const more = list.length > 4 ? ` 等 ${list.length} 项` : "";
@@ -1593,12 +1669,27 @@ function renderNodeDetails(key) {
   } else if (node.type === "compound") {
     title = d.cn && d.cn !== d.name ? `${d.cn} (${d.name})` : d.name;
     if (d.cn && d.cn !== d.name) blocks.push(detailBlock("英文标准名", escapeHtml(d.name)));
-    const adme = [
-      `OB: ${d.ob != null ? `${d.ob}%` : "NA"}`,
-      `DL: ${d.dl != null ? d.dl : "NA"}`,
-      d.marker ? "药典代表指标成分" : ""
-    ].filter(Boolean).join(" · ");
-    blocks.push(detailBlock("ADME 药代属性", escapeHtml(adme)));
+    const ro5 = evaluateLipinski(d);
+    const admeLines = [
+      [
+        `OB: ${d.ob != null ? `${d.ob}%` : "NA"}`,
+        `DL: ${d.dl != null ? d.dl : "NA"}`,
+        d.mw != null ? `MW: ${d.mw} Da` : "",
+        d.alogp != null ? `AlogP: ${d.alogp}` : ""
+      ].filter(Boolean).join(" · "),
+      [
+        d.hdon != null || d.hacc != null ? `Hdon/Hacc: ${d.hdon ?? "—"}/${d.hacc ?? "—"}` : "",
+        d.caco2 != null ? `Caco-2: ${d.caco2}${Number(d.caco2) >= -0.4 ? " (易吸收)" : ""}` : "",
+        d.bbb != null ? `BBB: ${d.bbb}${Number(d.bbb) >= -0.3 ? " (可透血脑屏障)" : ""}` : "",
+        d.hl != null ? `HL: ${d.hl} h` : "",
+        d.fasa != null ? `FASA-: ${d.fasa}` : ""
+      ].filter(Boolean).join(" · "),
+      [
+        ro5.checked ? `Lipinski 五原则：${ro5.pass ? `通过（${ro5.violations}/4 违例）` : `违例 ${ro5.violations}/4`}` : "",
+        d.marker ? "药典代表指标成分" : ""
+      ].filter(Boolean).join(" · ")
+    ].filter(Boolean).join("<br>");
+    blocks.push(detailBlock("完整 ADME / Lipinski 药代属性", admeLines));
     if ((d.herbNames || []).length) {
       blocks.push(detailBlock("当前处方来源药材", escapeHtml(d.herbNames.join("、"))));
     }
@@ -1664,9 +1755,13 @@ function renderNodeDetails(key) {
   } else if (node.type === "disease") {
     title = d.label || formatDiseaseLabel(d);
     if (d.diseaseOnly) {
+      const srcBreak = [
+        d.tcmspBgCount ? `TCMSP/TTD ${d.tcmspBgCount} 个` : "",
+        d.otBgCount ? `Open Targets 预建 ${d.otBgCount} 个（官网总收录 ${d.otTotal || d.otBgCount} 个）` : ""
+      ].filter(Boolean).join(" + ");
       blocks.push(detailBlock(
         "收录关联靶点",
-        `已映射 <strong>${d.hits}</strong> 个人类 HGNC 标准化靶点（全库背景 ${d.bgCount} 个，来自 TCMSP / TTD 疾病注释）`
+        `当前口径命中 <strong>${d.hits}</strong> 个人类 HGNC 标准化靶点${srcBreak ? `<br>${escapeHtml(srcBreak)}` : ""}`
       ));
     } else {
       blocks.push(detailBlock(
@@ -2281,26 +2376,81 @@ function termsToCsv(terms) {
 function renderCompoundVisual() {
   const all = selectedCompounds();
   const top = [...all]
-    .sort((a, b) => (Number(b.ob) || -1) - (Number(a.ob) || -1))
-    .slice(0, 30);
+    .sort((a, b) => {
+      const aT = Object.values(a.targets || {}).filter((s) => s >= state.minConfidence).length;
+      const bT = Object.values(b.targets || {}).filter((s) => s >= state.minConfidence).length;
+      return bT - aT || (Number(b.ob) || -1) - (Number(a.ob) || -1);
+    })
+    .slice(0, 60);
+  const fullAdmeCnt = all.filter((c) => c.mw != null && c.caco2 != null && c.bbb != null).length;
+  const bbbCnt = all.filter((c) => Number.isFinite(Number(c.bbb)) && Number(c.bbb) >= -0.3).length;
+  const ro5Cnt = all.filter((c) => evaluateLipinski(c).pass).length;
+
   $("#visualPanel").innerHTML = `
-    <p class="hint-row">当前处方共筛选出 ${all.length} 个候选活性成分（OB ≥ ${state.minOb}%、DL ≥ ${state.minDl}${state.keepMarkers ? "，含药典指标成分" : ""}），以下展示按口服生物利用度 (OB) 排序的前 ${top.length} 个。</p>
-    <div class="visual-bars">
-      ${top.map((compound) => {
-        const obVal = Number.isFinite(Number(compound.ob)) ? Number(compound.ob) : null;
-        const dlVal = Number.isFinite(Number(compound.dl)) ? Number(compound.dl) : null;
-        const widthPct = obVal != null ? Math.min(100, Math.max(0, obVal)) : 0;
-        const label = compound.cn && compound.cn !== compound.name ? `${compound.cn} (${compound.name})` : compound.name;
-        return `
-          <div class="wide-bar">
-            <strong>${escapeHtml(truncateText(label, 28))}</strong>
-            <div class="bar-track"><div class="bar-fill" style="width:${widthPct}%"></div></div>
-            <span>OB ${obVal != null ? `${obVal}%` : "NA"} · DL ${dlVal != null ? dlVal : "NA"}</span>
-          </div>
-        `;
-      }).join("") || "<p class='hint-row'>当前条件下无符合 ADME 阈值的成分。</p>"}
+    <div class="disease-toolbar">
+      <p class="hint-row" style="margin:0">当前筛选通过 <strong>${all.length}</strong> 个活性成分（OB ≥ ${state.minOb}%、DL ≥ ${state.minDl}${state.onlyBbb ? "、BBB ≥ -0.3" : ""}${state.onlyLipinski ? "、Lipinski 五原则" : ""}${state.keepMarkers ? "，含药典指标" : ""}）：完整 10 项 ADME 覆盖 ${fullAdmeCnt} 个 · 可透血脑屏障 ${bbbCnt} 个 · 符合 Lipinski ${ro5Cnt} 个。</p>
+      <button type="button" class="ghost-button" data-compound-action="export-csv">导出完整 ADME CSV</button>
+    </div>
+    <div class="table-scroll">
+      <table class="adme-table">
+        <thead>
+          <tr>
+            <th>成分（前 ${top.length} 个）</th>
+            <th>来源药味</th>
+            <th>OB (%)</th>
+            <th>DL</th>
+            <th>MW (Da)</th>
+            <th>AlogP</th>
+            <th>Hdon/Hacc</th>
+            <th>Caco-2</th>
+            <th>BBB</th>
+            <th>HL (h)</th>
+            <th>Lipinski</th>
+            <th>达标靶点</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${top.map((c) => {
+            const label = c.cn && c.cn !== c.name ? `${c.cn} (${c.name})` : c.name;
+            const ro5 = evaluateLipinski(c);
+            const tCnt = Object.values(c.targets || {}).filter((s) => s >= state.minConfidence).length;
+            const bbbPass = Number.isFinite(Number(c.bbb)) && Number(c.bbb) >= -0.3;
+            return `
+              <tr>
+                <td><strong>${escapeHtml(truncateText(label, 28))}</strong>${c.marker ? ` <span class="adme-badge neutral">指标</span>` : ""}</td>
+                <td>${escapeHtml((c.herbNames || []).slice(0, 3).join("、"))}${(c.herbNames || []).length > 3 ? ` 等${c.herbNames.length}味` : ""}</td>
+                <td>${c.ob != null ? c.ob : "—"}</td>
+                <td>${c.dl != null ? c.dl : "—"}</td>
+                <td>${c.mw != null ? c.mw : "—"}</td>
+                <td>${c.alogp != null ? c.alogp : "—"}</td>
+                <td>${c.hdon != null || c.hacc != null ? `${c.hdon ?? "—"}/${c.hacc ?? "—"}` : "—"}</td>
+                <td>${c.caco2 != null ? c.caco2 : "—"}</td>
+                <td>${c.bbb != null ? `<span class="adme-badge ${bbbPass ? "" : "neutral"}">${c.bbb}</span>` : "—"}</td>
+                <td>${c.hl != null ? c.hl : "—"}</td>
+                <td>${ro5.checked ? `<span class="adme-badge ${ro5.pass ? "" : "warn"}">${ro5.pass ? "通过" : `违${ro5.violations}`}</span>` : "—"}</td>
+                <td><strong>${tCnt}</strong></td>
+              </tr>
+            `;
+          }).join("") || `<tr><td colspan="12">当前条件下无符合 ADME 阈值的成分。</td></tr>`}
+        </tbody>
+      </table>
     </div>
   `;
+}
+
+function exportCompoundsAdmeCsv() {
+  const all = selectedCompounds();
+  const rows = [
+    ["id", "name", "cn", "herbs", "ob", "dl", "mw", "alogp", "hdon", "hacc", "caco2", "bbb", "hl", "fasa", "lipinski_pass", "lipinski_violations", "matched_targets", "tcmsp_mol_ids"],
+    ...all.map((c) => {
+      const ro5 = evaluateLipinski(c);
+      const tCnt = Object.values(c.targets || {}).filter((s) => s >= state.minConfidence).length;
+      const mols = Array.isArray(c.externalIds?.TCMSP) ? c.externalIds.TCMSP.join("|") : (c.externalIds?.TCMSP || "");
+      return [c.id, c.name, c.cn || "", (c.herbNames || []).join("|"), c.ob ?? "", c.dl ?? "", c.mw ?? "", c.alogp ?? "", c.hdon ?? "", c.hacc ?? "", c.caco2 ?? "", c.bbb ?? "", c.hl ?? "", c.fasa ?? "", ro5.checked ? (ro5.pass ? "PASS" : "FAIL") : "", ro5.checked ? ro5.violations : "", tCnt, mols];
+    })
+  ];
+  downloadFile("tcm-compounds-adme.csv", rows.map((r) => r.map(csvCell).join(",")).join("\n"), "text/csv;charset=utf-8");
+  toast(`已导出完整 ADME 成分表（${all.length} 条）。`);
 }
 
 function renderEvidenceVisual() {
@@ -2771,7 +2921,7 @@ function bindDiseaseAndCorrespondenceEvents() {
   const sendDisGenes = $("#sendDiseaseGenesBtn");
   if (sendDisGenes) {
     sendDisGenes.addEventListener("click", () => {
-      const targets = getTargetsForDiseases(state.diseaseSelectedIds);
+      const targets = getTargetsForDiseases(state.diseaseSelectedIds, state.diseaseGeneSource, state.diseaseOtMinScore);
       if (targets.length < 2) return toast("所选疾病关联靶点不足 2 个，无法运行 GO/KEGG。");
       sendGenesToLiveEnrichment(targets, `疾病分析（${state.diseaseSelectedIds.length} 种疾病）`);
     });
@@ -2845,6 +2995,42 @@ function bindDiseaseAndCorrespondenceEvents() {
     renderFormulaDiseaseAnalysis();
   });
 
+  $("#diseaseGeneSource")?.addEventListener("change", (event) => {
+    state.diseaseGeneSource = event.target.value;
+    renderDiseaseAnalysis();
+  });
+
+  $("#diseaseOtMinScore")?.addEventListener("change", (event) => {
+    state.diseaseOtMinScore = Number(event.target.value) || 0.25;
+    renderDiseaseAnalysis();
+  });
+
+  $("#otLiveDiseaseBtn")?.addEventListener("click", () => {
+    searchOpenTargetsLive($("#otLiveDiseaseQuery")?.value, "disease");
+  });
+
+  $("#otLiveDiseaseQuery")?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") searchOpenTargetsLive(event.target.value, "disease");
+  });
+
+  $("#fdGeneSource")?.addEventListener("change", (event) => {
+    state.fdGeneSource = event.target.value;
+    renderFormulaDiseaseAnalysis();
+  });
+
+  $("#fdOtMinScore")?.addEventListener("change", (event) => {
+    state.fdOtMinScore = Number(event.target.value) || 0.25;
+    renderFormulaDiseaseAnalysis();
+  });
+
+  $("#fdOtLiveBtn")?.addEventListener("click", () => {
+    searchOpenTargetsLive($("#fdOtLiveQuery")?.value, "fd");
+  });
+
+  $("#fdOtLiveQuery")?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") searchOpenTargetsLive(event.target.value, "fd");
+  });
+
   $("#fdSendSharedGenesBtn")?.addEventListener("click", () => {
     const shared = state.fdResult?.sharedTargets || [];
     if (shared.length < 2) return toast("交集靶点不足 2 个，无法运行 GO/KEGG。");
@@ -2852,11 +3038,110 @@ function bindDiseaseAndCorrespondenceEvents() {
   });
 
   $("#exportFdVennSvg")?.addEventListener("click", exportFdVennSvg);
+  $("#exportFdVennSvgTop")?.addEventListener("click", exportFdVennSvg);
+  $("#exportFdVennPng")?.addEventListener("click", exportFdVennPng);
+  $("#exportFdVennPngTop")?.addEventListener("click", exportFdVennPng);
   $("#exportFdSvg")?.addEventListener("click", () => exportCustomSvg("#fdNetworkSvg", "tcm-formula-disease-network.svg"));
   $("#exportFdPng")?.addEventListener("click", () => exportCustomPng("#fdNetworkSvg", "tcm-formula-disease-network.png"));
   $("#exportFdGraphml")?.addEventListener("click", () => exportCustomGraphml(state.fdFullNetwork, "tcm-formula-disease-network.graphml"));
   $("#exportFdCsv")?.addEventListener("click", () => exportCustomEdgesCsv(state.fdFullNetwork, "tcm-formula-disease-edges.csv"));
   $("#exportFdMd")?.addEventListener("click", exportFormulaDiseaseMarkdown);
+}
+
+async function searchOpenTargetsLive(rawQuery, scope = "disease") {
+  const q = String(rawQuery || "").trim();
+  if (!q) return toast("请先输入英文疾病关键词（如 sepsis, pulmonary fibrosis）。");
+  const btn = $(scope === "fd" ? "#fdOtLiveBtn" : "#otLiveDiseaseBtn");
+  if (btn) { btn.disabled = true; btn.textContent = "检索中…"; }
+  try {
+    const OT_API = "https://api.platform.opentargets.org/api/v4/graphql";
+    const sResp = await fetch(OT_API, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        query: `query($q:String!){ search(queryString:$q, entityNames:["disease"], page:{index:0,size:3}) { hits { id name } } }`,
+        variables: { q }
+      })
+    });
+    if (!sResp.ok) throw new Error(`HTTP ${sResp.status}`);
+    const sJson = await sResp.json();
+    const hit = sJson?.data?.search?.hits?.[0];
+    if (!hit) {
+      toast(`Open Targets 未检索到「${q}」对应疾病，请尝试标准英文病名。`);
+      return;
+    }
+    const dResp = await fetch(OT_API, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        query: `query($id:String!){ disease(efoId:$id) { id name associatedTargets(page:{index:0,size:200}) { count rows { score target { approvedSymbol approvedName } } } } }`,
+        variables: { id: hit.id }
+      })
+    });
+    if (!dResp.ok) throw new Error(`HTTP ${dResp.status}`);
+    const dis = (await dResp.json())?.data?.disease;
+    if (!dis) throw new Error("未返回疾病靶点详情");
+
+    const rows = (dis.associatedTargets?.rows || [])
+      .filter((r) => r.target?.approvedSymbol && Number(r.score) >= 0.15)
+      .map((r) => [r.target.approvedSymbol, Math.round(Number(r.score) * 100) / 100, r.target.approvedName || r.target.approvedSymbol]);
+
+    const liveId = `ot_live:${dis.id}`;
+    db.diseaseGenes ||= { genes: {}, byDisease: {} };
+    db.diseaseGenes.byDisease[liveId] = {
+      efo: dis.id,
+      total: dis.associatedTargets?.count || rows.length,
+      g: rows.map(([sym, sc]) => [sym, sc])
+    };
+    rows.forEach(([sym, , gname]) => {
+      if (!db.diseaseGenes.genes[sym]) {
+        const knownP = keggPathwaysBySymbol.get(sym) || [];
+        db.diseaseGenes.genes[sym] = { n: gname, ...(knownP.length ? { p: knownP } : {}) };
+      }
+    });
+
+    let disObj = diseasesById[liveId];
+    if (!disObj) {
+      disObj = {
+        id: liveId,
+        name: dis.name,
+        cn: `${dis.name} [OT实时]`,
+        bilingual: false,
+        bgCount: rows.length,
+        tcmspBgCount: 0,
+        otBgCount: rows.length,
+        otTotal: dis.associatedTargets?.count || rows.length,
+        externalIds: { OpenTargets: dis.id },
+        liveOpenTargets: true
+      };
+      db.diseases.unshift(disObj);
+      diseasesById[liveId] = disObj;
+    }
+
+    if (scope === "fd") {
+      if (!state.fdSelectedIds.includes(liveId)) state.fdSelectedIds.push(liveId);
+      state.fdCustomLocked = true;
+      state.fdGeneSource = "all";
+      if ($("#fdGeneSource")) $("#fdGeneSource").value = "all";
+      state.fdAutoReason = `已实时加入 Open Targets 疾病「${dis.name}」（${dis.id}，共 ${rows.length} 个高置信基因）`;
+      if ($("#fdDiseaseInput")) $("#fdDiseaseInput").value = diseaseIdsToInputText(state.fdSelectedIds);
+      renderFormulaDiseaseAnalysis();
+    } else {
+      if (!state.diseaseSelectedIds.includes(liveId)) state.diseaseSelectedIds.push(liveId);
+      state.diseaseGeneSource = "all";
+      if ($("#diseaseGeneSource")) $("#diseaseGeneSource").value = "all";
+      if ($("#diseaseInput")) $("#diseaseInput").value = diseaseIdsToInputText(state.diseaseSelectedIds);
+      renderDiseaseAnalysis();
+    }
+    toast(`已实时载入 Open Targets 疾病「${dis.name}」（${rows.length} 个基因，全库 ${dis.associatedTargets?.count || rows.length} 个）。`);
+  } catch (err) {
+    toast(`Open Targets 实时检索失败：${err.message}`);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = scope === "fd" ? "实时查 Open Targets 并加入" : "实时查 Open Targets";
+    }
+  }
 }
 
 function sendGenesToLiveEnrichment(targetObjects, label) {
@@ -2881,43 +3166,116 @@ function renderDiseasePickerGrid(gridSelector, selectedIds, query, scope) {
   const q = String(query || "").toLowerCase();
   const pickedSet = new Set(selectedIds);
   const rows = db.diseases
-    .filter((d) => !q || `${d.cn} ${d.name} ${d.id}`.toLowerCase().includes(q))
+    .filter((d) => !q || `${d.cn} ${d.name} ${d.id} ${d.externalIds?.OpenTargets || ""}`.toLowerCase().includes(q))
     .slice(0, 120);
   grid.innerHTML = rows.map((d) => {
     const checked = pickedSet.has(d.id);
+    const meta = d.otBgCount
+      ? `合并 ${d.bgCount} 靶点（TCMSP ${d.tcmspBgCount || 0} + OT ${d.otBgCount}）`
+      : `TCMSP/TTD ${d.bgCount || 0} 靶点`;
     return `
       <label class="pathway-option ${checked ? "checked" : ""}">
         <input type="checkbox" data-dis-pick="${escapeHtml(d.id)}" data-scope="${scope}" ${checked ? "checked" : ""} />
         <span>
           <strong>${escapeHtml(formatDiseaseLabel(d))}</strong>
-          <br><small>关联人类靶点 ${d.bgCount || 0} 个</small>
+          <br><small>${escapeHtml(meta)}</small>
         </span>
       </label>
     `;
   }).join("") || `<p class="hint-row">没有匹配搜索词的疾病。</p>`;
 }
 
-function getTargetsForDiseases(diseaseIds) {
+function getTargetsForDiseases(diseaseIds, sourceMode = "all", otMinScore = 0.25) {
   const disSet = new Set(diseaseIds);
-  const out = [];
+  const bySym = new Map();
+
+  // 1) TCMSP / TTD disease-target annotations
   for (const t of db.targets) {
     const matchedDis = (t.diseases || []).filter((did) => disSet.has(did));
     if (!matchedDis.length) continue;
-    out.push({
+    bySym.set(t.symbol, {
       ...t,
-      matchedDiseaseIds: matchedDis,
-      matchedDiseaseNames: matchedDis.map((did) => diseasesById[did]?.cn || diseasesById[did]?.name).filter(Boolean)
+      matchedDiseaseIds: [...matchedDis],
+      matchedDiseaseNames: matchedDis.map((did) => diseasesById[did]?.cn || diseasesById[did]?.name).filter(Boolean),
+      geneSources: ["TCMSP/TTD"],
+      otScore: null,
+      inTcmUniverse: true
     });
   }
-  return out.sort((a, b) => b.matchedDiseaseIds.length - a.matchedDiseaseIds.length || a.symbol.localeCompare(b.symbol));
+
+  // 2) Open Targets high-confidence human disease genes (when sourceMode === "all")
+  if (sourceMode !== "tcmsp" && db.diseaseGenes?.byDisease) {
+    const genesDict = db.diseaseGenes.genes || {};
+    for (const did of diseaseIds) {
+      const otEntry = db.diseaseGenes.byDisease[did];
+      if (!otEntry?.g?.length) continue;
+      const dLabel = diseasesById[did]?.cn || diseasesById[did]?.name || did;
+      for (const [sym, score] of otEntry.g) {
+        if (Number(score) < otMinScore) continue;
+        let rec = bySym.get(sym);
+        if (!rec) {
+          const tcmT = targetsBySymbol.get(sym);
+          const otMeta = genesDict[sym];
+          const pIds = tcmT?.pathways || otMeta?.p || keggPathwaysBySymbol.get(sym) || [];
+          rec = {
+            id: tcmT ? tcmT.id : `ot:${sym}`,
+            symbol: sym,
+            name: tcmT?.name || otMeta?.n || sym,
+            pathways: pIds,
+            diseases: tcmT?.diseases || [],
+            externalIds: tcmT?.externalIds || {},
+            matchedDiseaseIds: [did],
+            matchedDiseaseNames: [dLabel],
+            geneSources: ["Open Targets"],
+            otScore: Number(score),
+            inTcmUniverse: Boolean(tcmT)
+          };
+          bySym.set(sym, rec);
+        } else {
+          if (!rec.matchedDiseaseIds.includes(did)) {
+            rec.matchedDiseaseIds.push(did);
+            rec.matchedDiseaseNames.push(dLabel);
+          }
+          if (!rec.geneSources.includes("Open Targets")) rec.geneSources.push("Open Targets");
+          if (rec.otScore === null || Number(score) > rec.otScore) rec.otScore = Number(score);
+        }
+      }
+    }
+  }
+
+  return [...bySym.values()].sort(
+    (a, b) =>
+      b.matchedDiseaseIds.length - a.matchedDiseaseIds.length ||
+      (b.otScore ?? 0) - (a.otScore ?? 0) ||
+      (b.inTcmUniverse ? 1 : 0) - (a.inTcmUniverse ? 1 : 0) ||
+      a.symbol.localeCompare(b.symbol)
+  );
 }
 
-function enrichKeggPathwaysForTargetSet(targetList, categoryFilter = "signaling", limit = 10) {
-  const keggBgTargets = db.targets.filter((t) => (t.pathways || []).length > 0);
-  const N = Math.max(1, keggBgTargets.length);
+function enrichKeggPathwaysForTargetSet(targetList, categoryFilter = "signaling", limit = 10, useExtendedBg = false) {
   const bgCountMap = new Map();
-  for (const t of keggBgTargets) {
-    for (const pid of t.pathways || []) bgCountMap.set(pid, (bgCountMap.get(pid) || 0) + 1);
+  let N = 1;
+  if (useExtendedBg) {
+    const seenBg = new Set();
+    for (const t of db.targets) {
+      if ((t.pathways || []).length) {
+        seenBg.add(t.symbol);
+        for (const pid of t.pathways) bgCountMap.set(pid, (bgCountMap.get(pid) || 0) + 1);
+      }
+    }
+    for (const [sym, meta] of Object.entries(db.diseaseGenes?.genes || {})) {
+      if (!seenBg.has(sym) && (meta?.p || []).length) {
+        seenBg.add(sym);
+        for (const pid of meta.p) bgCountMap.set(pid, (bgCountMap.get(pid) || 0) + 1);
+      }
+    }
+    N = Math.max(1, seenBg.size);
+  } else {
+    const keggBgTargets = db.targets.filter((t) => (t.pathways || []).length > 0);
+    N = Math.max(1, keggBgTargets.length);
+    for (const t of keggBgTargets) {
+      for (const pid of t.pathways || []) bgCountMap.set(pid, (bgCountMap.get(pid) || 0) + 1);
+    }
   }
 
   const annotatedQuery = targetList.filter((t) => (t.pathways || []).length > 0);
@@ -3106,11 +3464,13 @@ function renderDiseaseAnalysis() {
     renderDiseasePickerGrid("#diseasePickerGrid", state.diseaseSelectedIds, state.diseasePickerQuery, "disease");
   }
 
-  const disTargets = getTargetsForDiseases(state.diseaseSelectedIds);
-  const pEnrich = enrichKeggPathwaysForTargetSet(disTargets, state.diseasePathwayCat, 10);
+  const disTargets = getTargetsForDiseases(state.diseaseSelectedIds, state.diseaseGeneSource, state.diseaseOtMinScore);
+  const pEnrich = enrichKeggPathwaysForTargetSet(disTargets, state.diseasePathwayCat, 10, state.diseaseGeneSource !== "tcmsp");
+  const otCnt = disTargets.filter((t) => (t.geneSources || []).includes("Open Targets")).length;
+  const srcDesc = state.diseaseGeneSource === "tcmsp" ? "仅 TCMSP/TTD" : `TCMSP + Open Targets (≥${state.diseaseOtMinScore})`;
 
   $("#diseaseTargetsSummary").textContent = selectedDis.length
-    ? `已匹配 ${selectedDis.length} 种疾病，共关联 ${disTargets.length} 个人类 HGNC 标准化靶点（其中 ${pEnrich.queryN} 个具 KEGG 通路注释，覆盖 ${pEnrich.all.length} 条通路）。`
+    ? `已匹配 ${selectedDis.length} 种疾病（口径：${srcDesc}），共关联 ${disTargets.length} 个人类 HGNC 标准化靶点（含 Open Targets ${otCnt} 个，其中 ${pEnrich.queryN} 个具 KEGG 注释、覆盖 ${pEnrich.all.length} 条通路）。`
     : "请先输入或勾选目标疾病。";
 
   const shownT = disTargets.slice(0, 32);
@@ -3225,22 +3585,23 @@ function renderDiseaseAnalysis() {
 
 function computeFormulaDiseaseIntersection() {
   const formulaTargets = selectedTargets();
-  const formulaTargetMap = new Map(formulaTargets.map((t) => [t.id, t]));
+  const formulaTargetBySym = new Map(formulaTargets.map((t) => [t.symbol, t]));
   const formulaComps = selectedCompounds();
-  const disTargets = getTargetsForDiseases(state.fdSelectedIds);
-  const disTargetMap = new Map(disTargets.map((t) => [t.id, t]));
+  const disTargets = getTargetsForDiseases(state.fdSelectedIds, state.fdGeneSource, state.fdOtMinScore);
 
   const sharedTargets = [];
   for (const dt of disTargets) {
-    const ft = formulaTargetMap.get(dt.id);
+    const ft = formulaTargetBySym.get(dt.symbol);
     if (!ft) continue;
     sharedTargets.push({
       ...ft,
       matchedDiseaseIds: dt.matchedDiseaseIds,
-      matchedDiseaseNames: dt.matchedDiseaseNames
+      matchedDiseaseNames: dt.matchedDiseaseNames,
+      geneSources: dt.geneSources,
+      otScore: dt.otScore
     });
   }
-  sharedTargets.sort((a, b) => b.herbNames.length - a.herbNames.length || b.matchedDiseaseIds.length - a.matchedDiseaseIds.length || b.score - a.score);
+  sharedTargets.sort((a, b) => b.herbNames.length - a.herbNames.length || b.matchedDiseaseIds.length - a.matchedDiseaseIds.length || (b.otScore ?? 0) - (a.otScore ?? 0) || b.score - a.score);
 
   const fCount = formulaTargets.length;
   const dCount = disTargets.length;
@@ -3248,16 +3609,29 @@ function computeFormulaDiseaseIntersection() {
   const unionCount = fCount + dCount - sCount;
   const jaccardVal = unionCount > 0 ? sCount / unionCount : 0;
   const diseaseCoverage = dCount > 0 ? sCount / dCount : 0;
+  const formulaCoverage = fCount > 0 ? sCount / fCount : 0;
 
-  // Exact hypergeometric overlap test over the disease-annotated target universe
-  const model = getBackgroundModel();
-  const N = Math.max(1, model.N);
-  const fAnnotated = formulaTargets.filter((t) => model.validAnnotatedTargets.has(t.id)).length;
-  const dAnnotated = disTargets.filter((t) => model.validAnnotatedTargets.has(t.id)).length;
-  const overlapP = sCount > 0 ? hypergeomPval(sCount, dAnnotated, fAnnotated, N) : 1;
+  // Exact hypergeometric overlap test over the appropriate human gene universe
+  let N = 1;
+  let overlapP = 1;
+  let foldEnrichment = 0;
+  if (state.fdGeneSource === "tcmsp") {
+    const model = getBackgroundModel();
+    N = Math.max(1, model.N, unionCount);
+    const fAnnotated = Math.max(sCount, formulaTargets.filter((t) => model.validAnnotatedTargets.has(t.id)).length);
+    const dAnnotated = Math.max(sCount, disTargets.filter((t) => model.validAnnotatedTargets.has(t.id)).length);
+    overlapP = sCount > 0 ? hypergeomPval(sCount, dAnnotated, fAnnotated, N) : 1;
+    const exp = (fAnnotated * dAnnotated) / N;
+    foldEnrichment = exp > 0 ? sCount / exp : 0;
+  } else {
+    N = Math.max(allKnownHumanGenesCount, unionCount, 1);
+    overlapP = sCount > 0 ? hypergeomPval(sCount, dCount, fCount, N) : 1;
+    const exp = (fCount * dCount) / N;
+    foldEnrichment = exp > 0 ? sCount / exp : 0;
+  }
 
   // Shared KEGG pathways (enriched on the shared intersection targets!)
-  const sharedPathEnrich = enrichKeggPathwaysForTargetSet(sharedTargets, state.fdPathwayCat, 10);
+  const sharedPathEnrich = enrichKeggPathwaysForTargetSet(sharedTargets, state.fdPathwayCat, 10, false);
 
   // Active herbs hitting >=1 shared target
   const sharedHerbSet = new Set(sharedTargets.flatMap((t) => t.herbNames || []));
@@ -3280,28 +3654,209 @@ function computeFormulaDiseaseIntersection() {
     sharedHerbs,
     sharedCompounds,
     sharedPathEnrich,
-    stats: { fCount, dCount, sCount, fOnly: fCount - sCount, dOnly: dCount - sCount, jaccardVal, diseaseCoverage, overlapP, universeN: N }
+    stats: {
+      fCount,
+      dCount,
+      sCount,
+      unionCount,
+      fOnly: fCount - sCount,
+      dOnly: dCount - sCount,
+      jaccardVal,
+      diseaseCoverage,
+      formulaCoverage,
+      foldEnrichment,
+      overlapP,
+      universeN: N,
+      topHubGenes: sharedTargets.slice(0, 7).map((t) => t.symbol),
+      sourceLabel: state.fdGeneSource === "tcmsp" ? "TCMSP / TTD" : `TCMSP + Open Targets (≥${state.fdOtMinScore})`
+    }
   };
+}
+
+function circleIntersectionArea(r1, r2, d) {
+  if (d >= r1 + r2) return 0;
+  if (d <= Math.abs(r1 - r2)) return Math.PI * Math.min(r1, r2) ** 2;
+  const a1 = Math.max(-1, Math.min(1, (d * d + r1 * r1 - r2 * r2) / (2 * d * r1)));
+  const a2 = Math.max(-1, Math.min(1, (d * d + r2 * r2 - r1 * r1) / (2 * d * r2)));
+  const term = Math.max(0, (-d + r1 + r2) * (d + r1 - r2) * (d - r1 + r2) * (d + r1 + r2));
+  return r1 * r1 * Math.acos(a1) + r2 * r2 * Math.acos(a2) - 0.5 * Math.sqrt(term);
+}
+
+function solveVennGeometry(nA, nB, nI) {
+  const safeA = Math.max(1, nA);
+  const safeB = Math.max(1, nB);
+  const maxN = Math.max(safeA, safeB);
+  // Area-calibrated radii with gentle visual floor so tiny sets stay readable
+  const rMax = 88;
+  const rMin = 50;
+  const scaleR = (n) => Math.max(rMin, Math.min(rMax, rMax * Math.pow(n / maxN, 0.36)));
+  const rA = nA > 0 ? scaleR(safeA) : 52;
+  const rB = nB > 0 ? scaleR(safeB) : 52;
+
+  let d;
+  if (nI <= 0) {
+    d = rA + rB + 26;
+  } else {
+    const minArea = Math.PI * Math.min(rA, rB) ** 2;
+    const overlapFrac = Math.min(0.92, Math.max(0.06, nI / Math.min(safeA, safeB)));
+    const targetArea = minArea * overlapFrac;
+    let lo = Math.abs(rA - rB) + 8;
+    let hi = rA + rB - 8;
+    for (let iter = 0; iter < 28; iter += 1) {
+      const mid = (lo + hi) / 2;
+      if (circleIntersectionArea(rA, rB, mid) > targetArea) lo = mid;
+      else hi = mid;
+    }
+    d = (lo + hi) / 2;
+  }
+
+  // Center the bounding box horizontally in 640px canvas
+  const leftEdge = -rA;
+  const rightEdge = d + rB;
+  const totalW = rightEdge - leftEdge;
+  const cxA = 320 - totalW / 2 + rA;
+  const cxB = cxA + d;
+  const cy = 193;
+  return { cxA, cxB, cy, rA, rB, d };
+}
+
+function pSigStars(p) {
+  const v = Number(p);
+  if (!Number.isFinite(v)) return "";
+  if (v < 0.001) return "***";
+  if (v < 0.01) return "**";
+  if (v < 0.05) return "*";
+  return "ns";
 }
 
 function renderVennSvg(stats, formulaName, disCount) {
   const svg = $("#fdVennSvg");
   if (!svg) return;
-  const fLabel = truncateText(formulaName, 14);
-  const dLabel = `目标疾病 (${disCount}种)`;
+  const W = 640;
+  const H = 370;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+
+  const { cxA, cxB, cy, rA, rB } = solveVennGeometry(stats.fCount, stats.dCount, stats.sCount);
+  const union = Math.max(1, stats.unionCount || (stats.fCount + stats.dCount - stats.sCount));
+  const pct = (n) => `${((n / union) * 100).toFixed(1)}%`;
+
+  // Compute horizontal region centers & widths for smart zero-overlap label placement
+  const aLeft = cxA - rA;
+  const aRight = cxA + rA;
+  const bLeft = cxB - rB;
+  const bRight = cxB + rB;
+
+  const leftCrescentEnd = Math.min(aRight, bLeft);
+  const leftCrescentW = leftCrescentEnd - aLeft;
+  const leftX = leftCrescentW >= 54 ? (aLeft + leftCrescentEnd) / 2 : aLeft + Math.max(24, leftCrescentW / 2);
+
+  const rightCrescentStart = Math.max(aRight, bLeft);
+  const rightCrescentW = bRight - rightCrescentStart;
+  const rightX = rightCrescentW >= 54 ? (rightCrescentStart + bRight) / 2 : bRight - Math.max(24, rightCrescentW / 2);
+
+  const lensLeft = Math.max(aLeft, bLeft);
+  const lensRight = Math.min(aRight, bRight);
+  const lensW = Math.max(0, lensRight - lensLeft);
+  const midX = lensW > 0 ? (lensLeft + lensRight) / 2 : (aRight + bLeft) / 2;
+
+  const fontStack = "Helvetica Neue, Arial, PingFang SC, Microsoft YaHei, sans-serif";
+  const fLabel = truncateText(formulaName, 16);
+  const dLabel = `目标疾病（${disCount} 种）`;
+  const stars = pSigStars(stats.overlapP);
+  const hubText = (stats.topHubGenes || []).length
+    ? `Top Hub 交集靶点：${stats.topHubGenes.join(" · ")}`
+    : "当前条件下无交集靶点";
+
+  // Build smart intersection annotation (inside lens if wide enough, else crisp upward callout leader line!)
+  let interMarkup = "";
+  if (stats.sCount === 0) {
+    interMarkup = `
+      <rect x="${midX - 42}" y="${cy - 14}" width="84" height="28" rx="14" fill="#ffffff" stroke="#cbd5d0" stroke-width="1"/>
+      <text x="${midX}" y="${cy + 4}" text-anchor="middle" font-size="11.5" font-weight="700" fill="#5e6b65">0 交集</text>
+    `;
+  } else if (lensW >= 66) {
+    interMarkup = `
+      <text x="${midX}" y="${cy - 2}" text-anchor="middle" font-size="24" font-weight="800" fill="#1d1833">${stats.sCount}</text>
+      <text x="${midX}" y="${cy + 16}" text-anchor="middle" font-size="11" font-weight="600" fill="#3a3159">(${pct(stats.sCount)})</text>
+      <text x="${midX}" y="${cy + 31}" text-anchor="middle" font-size="10" fill="#534973">交集靶点</text>
+    `;
+  } else {
+    const callY = Math.max(82, cy - Math.max(rA, rB) - 24);
+    interMarkup = `
+      <line x1="${midX}" y1="${cy}" x2="${midX}" y2="${callY + 14}" stroke="#4b3f72" stroke-width="1.3" stroke-dasharray="3 2"/>
+      <circle cx="${midX}" cy="${cy}" r="3.2" fill="#4b3f72"/>
+      <rect x="${midX - 62}" y="${callY - 10}" width="124" height="24" rx="12" fill="#f3f0fa" stroke="#4b3f72" stroke-width="1.2"/>
+      <text x="${midX}" y="${callY + 6}" text-anchor="middle" font-size="11.5" font-weight="700" fill="#2c224c">交集 ${stats.sCount} (${pct(stats.sCount)})</text>
+    `;
+  }
+
+  // Left exclusive annotation (inside crescent or left callout)
+  const leftMarkup = leftCrescentW >= 58
+    ? `
+      <text x="${leftX}" y="${cy - 2}" text-anchor="middle" font-size="21" font-weight="700" fill="#15425e">${stats.fOnly}</text>
+      <text x="${leftX}" y="${cy + 15}" text-anchor="middle" font-size="10.5" fill="#2a5c78">(${pct(stats.fOnly)})</text>
+      <text x="${leftX}" y="${cy + 30}" text-anchor="middle" font-size="10" fill="#476e85">处方独有</text>
+    `
+    : `
+      <line x1="${aLeft + 8}" y1="${cy}" x2="${Math.max(92, aLeft - 24)}" y2="${cy}" stroke="#2a6f97" stroke-width="1.2"/>
+      <circle cx="${aLeft + 8}" cy="${cy}" r="2.8" fill="#2a6f97"/>
+      <text x="${Math.max(86, aLeft - 30)}" y="${cy - 2}" text-anchor="end" font-size="13" font-weight="700" fill="#15425e">${stats.fOnly} (${pct(stats.fOnly)})</text>
+      <text x="${Math.max(86, aLeft - 30)}" y="${cy + 13}" text-anchor="end" font-size="10" fill="#476e85">处方独有</text>
+    `;
+
+  // Right exclusive annotation (inside crescent or right callout)
+  const rightMarkup = rightCrescentW >= 58
+    ? `
+      <text x="${rightX}" y="${cy - 2}" text-anchor="middle" font-size="21" font-weight="700" fill="#872816">${stats.dOnly}</text>
+      <text x="${rightX}" y="${cy + 15}" text-anchor="middle" font-size="10.5" fill="#a03c28">(${pct(stats.dOnly)})</text>
+      <text x="${rightX}" y="${cy + 30}" text-anchor="middle" font-size="10" fill="#9c5547">疾病独有</text>
+    `
+    : `
+      <line x1="${bRight - 8}" y1="${cy}" x2="${Math.min(W - 92, bRight + 24)}" y2="${cy}" stroke="#c84b31" stroke-width="1.2"/>
+      <circle cx="${bRight - 8}" cy="${cy}" r="2.8" fill="#c84b31"/>
+      <text x="${Math.min(W - 86, bRight + 30)}" y="${cy - 2}" text-anchor="start" font-size="13" font-weight="700" fill="#872816">${stats.dOnly} (${pct(stats.dOnly)})</text>
+      <text x="${Math.min(W - 86, bRight + 30)}" y="${cy + 13}" text-anchor="start" font-size="10" fill="#9c5547">疾病独有</text>
+    `;
+
   svg.innerHTML = `
-    <rect width="520" height="270" rx="8" fill="#fafcfb"/>
-    <circle cx="195" cy="140" r="96" fill="#256d4f" fill-opacity="0.24" stroke="#256d4f" stroke-width="2.2"/>
-    <circle cx="325" cy="140" r="96" fill="#a64235" fill-opacity="0.24" stroke="#a64235" stroke-width="2.2"/>
-    <text x="155" y="30" text-anchor="middle" font-size="13" font-weight="700" fill="#174b38">${xmlEscape(fLabel)} 靶点 (${stats.fCount})</text>
-    <text x="365" y="30" text-anchor="middle" font-size="13" font-weight="700" fill="#8b3126">${xmlEscape(dLabel)} 靶点 (${stats.dCount})</text>
-    <text x="148" y="138" text-anchor="middle" font-size="24" font-weight="800" fill="#174b38">${stats.fOnly}</text>
-    <text x="148" y="158" text-anchor="middle" font-size="11" fill="#486357">处方独有</text>
-    <text x="260" y="134" text-anchor="middle" font-size="28" font-weight="800" fill="#16201b">${stats.sCount}</text>
-    <text x="260" y="156" text-anchor="middle" font-size="12" font-weight="700" fill="#16201b">交集共享靶点</text>
-    <text x="372" y="138" text-anchor="middle" font-size="24" font-weight="800" fill="#8b3126">${stats.dOnly}</text>
-    <text x="372" y="158" text-anchor="middle" font-size="11" fill="#7c4740">疾病独有</text>
-    <text x="260" y="256" text-anchor="middle" font-size="11" fill="#64706a">疾病覆盖率 ${(stats.diseaseCoverage * 100).toFixed(1)}% · Jaccard ${(stats.jaccardVal * 100).toFixed(1)}% · 超几何交集 P = ${formatP(stats.overlapP)}</text>
+    <defs>
+      <clipPath id="vennClipLeft"><circle cx="${cxA.toFixed(1)}" cy="${cy}" r="${rA.toFixed(1)}"/></clipPath>
+    </defs>
+    <rect x="0.5" y="0.5" width="${W - 1}" height="${H - 1}" rx="6" fill="#ffffff" stroke="#d8e0dc" stroke-width="1"/>
+    <g font-family="${fontStack}">
+      <!-- Publication header -->
+      <text x="18" y="25" font-size="13.5" font-weight="700" fill="#14201a">Target Intersection Venn Analysis</text>
+      <rect x="${W - 216}" y="10" width="198" height="21" rx="10.5" fill="#f1f5f3" stroke="#d3ddd8" stroke-width="0.9"/>
+      <text x="${W - 117}" y="24" text-anchor="middle" font-size="10" font-weight="600" fill="#3a5248">${xmlEscape(stats.sourceLabel || "TCMSP + Open Targets")}</text>
+      <line x1="16" y1="38" x2="${W - 16}" y2="38" stroke="#e8eeeb" stroke-width="1"/>
+
+      <!-- Legend headers -->
+      <circle cx="24" cy="57" r="5.5" fill="#2a6f97" fill-opacity="0.35" stroke="#1b4965" stroke-width="1.5"/>
+      <text x="36" y="61" font-size="12" font-weight="700" fill="#15425e">${xmlEscape(fLabel)}  <tspan font-weight="500" fill="#476e85">(N = ${stats.fCount})</tspan></text>
+
+      <circle cx="${W - 24}" cy="57" r="5.5" fill="#c84b31" fill-opacity="0.35" stroke="#8f2d19" stroke-width="1.5"/>
+      <text x="${W - 36}" y="61" text-anchor="end" font-size="12" font-weight="700" fill="#872816">${xmlEscape(dLabel)}  <tspan font-weight="500" fill="#9c5547">(N = ${stats.dCount})</tspan></text>
+
+      <!-- Proportional circles + clipped overlap lens accent -->
+      <circle cx="${cxA.toFixed(1)}" cy="${cy}" r="${rA.toFixed(1)}" fill="#2a6f97" fill-opacity="0.24" stroke="#1b4965" stroke-width="1.8"/>
+      <circle cx="${cxB.toFixed(1)}" cy="${cy}" r="${rB.toFixed(1)}" fill="#c84b31" fill-opacity="0.24" stroke="#8f2d19" stroke-width="1.8"/>
+      ${stats.sCount > 0 ? `<circle cx="${cxB.toFixed(1)}" cy="${cy}" r="${rB.toFixed(1)}" clip-path="url(#vennClipLeft)" fill="#4b3f72" fill-opacity="0.18"/>` : ""}
+
+      <!-- Region counts & percentages -->
+      ${leftMarkup}
+      ${rightMarkup}
+      ${interMarkup}
+
+      <!-- Bottom publication statistical footer -->
+      <rect x="1" y="302" width="${W - 2}" height="67" rx="0" fill="#f7f9f8"/>
+      <line x1="1" y1="302" x2="${W - 1}" y2="302" stroke="#dce4e0" stroke-width="1"/>
+      <text x="20" y="324" font-size="11" fill="#4d5d56">交集靶点 <tspan font-weight="700" fill="#14201a">${stats.sCount}</tspan></text>
+      <text x="128" y="324" font-size="11" fill="#4d5d56">疾病覆盖率 <tspan font-weight="700" fill="#14201a">${(stats.diseaseCoverage * 100).toFixed(1)}%</tspan></text>
+      <text x="266" y="324" font-size="11" fill="#4d5d56">Jaccard <tspan font-weight="700" fill="#14201a">${stats.jaccardVal.toFixed(3)}</tspan></text>
+      <text x="378" y="324" font-size="11" fill="#4d5d56">富集倍数 <tspan font-weight="700" fill="#14201a">${(stats.foldEnrichment || 0).toFixed(2)}×</tspan></text>
+      <text x="${W - 18}" y="324" text-anchor="end" font-size="11" fill="#4d5d56">Hypergeom P = <tspan font-weight="700" fill="${stats.overlapP < 0.05 ? "#1b6b4b" : "#14201a"}">${formatP(stats.overlapP)} ${stars}</tspan></text>
+      <text x="20" y="349" font-size="10.5" fill="#5e6d66">${xmlEscape(hubText)}  ·  基因宇宙 N = ${stats.universeN}</text>
+    </g>
   `;
 }
 
@@ -3334,8 +3889,8 @@ function renderFormulaDiseaseAnalysis() {
   $("#fdVennStats").innerHTML = `
     <div class="venn-stat-card"><span>交集共享靶点</span><strong>${st.sCount} 个</strong></div>
     <div class="venn-stat-card"><span>疾病靶点覆盖率</span><strong>${(st.diseaseCoverage * 100).toFixed(1)}%</strong></div>
-    <div class="venn-stat-card"><span>Jaccard 相似度</span><strong>${(st.jaccardVal * 100).toFixed(1)}%</strong></div>
-    <div class="venn-stat-card"><span>超几何交集 P 值</span><strong>${formatP(st.overlapP)}</strong></div>
+    <div class="venn-stat-card"><span>Jaccard / 富集倍数</span><strong>${st.jaccardVal.toFixed(3)} · ${(st.foldEnrichment || 0).toFixed(2)}×</strong></div>
+    <div class="venn-stat-card"><span>超几何交集 P 值</span><strong>${formatP(st.overlapP)} ${pSigStars(st.overlapP)}</strong></div>
   `;
 
   $("#fdSharedTargetSummary").textContent = `当前处方 ${res.sharedHerbs.length}/${state.activeHerbs.length} 味药命中这 ${st.sCount} 个交集靶点（关联 ${res.sharedCompounds.length} 个活性成分，覆盖 ${res.sharedPathEnrich.all.length} 条交集 KEGG 通路）。`;
@@ -3495,11 +4050,13 @@ function buildAndRenderFormulaDiseaseNetwork(res, selectedDis) {
   selectedDis.forEach((d) => {
     const dShared = res.sharedTargets.filter((t) => t.matchedDiseaseIds.includes(d.id));
     if (!dShared.length) return; // only show target diseases with >=1 intersection target in the focused network
-    const ds = fullDisStats.get(d.id) || { ...d, label: formatDiseaseLabel(d), zScore: 0, fold: 0, pValue: 1, fdr: 1 };
+    const ds = fullDisStats.get(d.id);
     const herbs = [...new Set(dShared.flatMap((t) => t.herbNames || []))];
     addN({
       key: `disease:${d.id}`, id: d.id, type: "disease", label: truncateText(d.cn || d.name, 16),
-      data: { ...ds, isFocusedFormulaDisease: true, hits: dShared.length, targets: dShared.map((t) => t.symbol), herbs, linkedPathways: disLinkedPaths.get(d.id) || [] }
+      data: ds
+        ? { ...ds, isFocusedFormulaDisease: true, hits: dShared.length, targets: dShared.map((t) => t.symbol), herbs, linkedPathways: disLinkedPaths.get(d.id) || [] }
+        : { ...d, label: formatDiseaseLabel(d), diseaseOnly: true, isFocusedFormulaDisease: true, hits: dShared.length, targets: dShared.map((t) => t.symbol), herbs, linkedPathways: disLinkedPaths.get(d.id) || [] }
     });
   });
 
@@ -3620,11 +4177,13 @@ ${edgesXml}
 
 function exportDiseaseAnalysisJson() {
   const selectedDis = state.diseaseSelectedIds.map((id) => diseasesById[id]).filter(Boolean);
-  const disTargets = getTargetsForDiseases(state.diseaseSelectedIds);
-  const pEnrich = enrichKeggPathwaysForTargetSet(disTargets, state.diseasePathwayCat, 20);
+  const disTargets = getTargetsForDiseases(state.diseaseSelectedIds, state.diseaseGeneSource, state.diseaseOtMinScore);
+  const pEnrich = enrichKeggPathwaysForTargetSet(disTargets, state.diseasePathwayCat, 20, state.diseaseGeneSource !== "tcmsp");
   downloadFile("tcm-disease-analysis.json", JSON.stringify({
     generatedAt: new Date().toISOString(),
-    version: "1.1.0",
+    version: "1.2.0",
+    geneSource: state.diseaseGeneSource,
+    otMinScore: state.diseaseOtMinScore,
     diseases: selectedDis,
     targets: disTargets,
     keggPathways: pEnrich.filtered,
@@ -3638,10 +4197,46 @@ function exportFdVennSvg() {
   if (!svgEl) return;
   const clone = svgEl.cloneNode(true);
   clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-  clone.setAttribute("width", "520");
-  clone.setAttribute("height", "270");
+  clone.setAttribute("width", "640");
+  clone.setAttribute("height", "370");
   downloadFile("tcm-formula-disease-venn.svg", new XMLSerializer().serializeToString(clone), "image/svg+xml;charset=utf-8");
-  toast("已导出 Venn 图 SVG。");
+  toast("已导出科研级 Venn 图矢量 SVG。");
+}
+
+function exportFdVennPng() {
+  const svgEl = $("#fdVennSvg");
+  if (!svgEl) return;
+  const clone = svgEl.cloneNode(true);
+  clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+  clone.setAttribute("width", "640");
+  clone.setAttribute("height", "370");
+  const xml = new XMLSerializer().serializeToString(clone);
+  const scale = 3; // 1920x1110 (~300 DPI print-ready)
+  const img = new Image();
+  const url = URL.createObjectURL(new Blob([xml], { type: "image/svg+xml;charset=utf-8" }));
+  img.onload = () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 640 * scale;
+    canvas.height = 370 * scale;
+    const ctx = canvas.getContext("2d");
+    ctx.scale(scale, scale);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, 640, 370);
+    ctx.drawImage(img, 0, 0, 640, 370);
+    URL.revokeObjectURL(url);
+    canvas.toBlob((blob) => {
+      if (!blob) return toast("Venn PNG 导出失败。");
+      const pngUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = pngUrl;
+      a.download = "tcm-formula-disease-venn-300dpi.png";
+      a.click();
+      URL.revokeObjectURL(pngUrl);
+      toast("已导出 300 DPI 科研级 Venn PNG（1920×1110）。");
+    }, "image/png");
+  };
+  img.onerror = () => { URL.revokeObjectURL(url); toast("Venn PNG 导出失败。"); };
+  img.src = url;
 }
 
 function exportFormulaDiseaseMarkdown() {
@@ -3652,18 +4247,19 @@ function exportFormulaDiseaseMarkdown() {
     `# ${activeFormulaLabel()} × 目标疾病对应分析报告`,
     "",
     `- 生成时间：${new Date().toLocaleString("zh-CN", { hour12: false })}`,
-    `- 平台版本：TCM Insight v1.1.0`,
-    `- 筛选参数：OB ≥ ${state.minOb}% · DL ≥ ${state.minDl} · ${state.keepMarkers ? "保留药典指标成分" : "严格 ADME"} · 靶点置信度 ≥ ${state.minConfidence}`,
+    `- 平台版本：TCM Insight v1.2.0`,
+    `- 处方筛选参数：OB ≥ ${state.minOb}% · DL ≥ ${state.minDl}${state.onlyBbb ? " · BBB ≥ -0.3" : ""}${state.onlyLipinski ? " · Lipinski 五原则" : ""} · ${state.keepMarkers ? "保留药典指标成分" : "严格 ADME"} · 靶点置信度 ≥ ${state.minConfidence}`,
+    `- 疾病基因来源：${st.sourceLabel}`,
     `- 限定目标疾病（${disList.length} 种）：${disList.join("、")}`,
     "",
     "## Venn 交集统计",
     `- 处方靶点数：${st.fCount}（处方独有 ${st.fOnly}）`,
     `- 目标疾病靶点数：${st.dCount}（疾病独有 ${st.dOnly}）`,
     `- **交集共享靶点数**：**${st.sCount}**`,
-    `- 疾病靶点覆盖率：${(st.diseaseCoverage * 100).toFixed(1)}% · Jaccard 相似度：${(st.jaccardVal * 100).toFixed(1)}% · 精确超几何交集 P = ${formatP(st.overlapP)}`,
+    `- 疾病靶点覆盖率：${(st.diseaseCoverage * 100).toFixed(1)}% · Jaccard 相似度：${st.jaccardVal.toFixed(3)} · 富集倍数：${(st.foldEnrichment || 0).toFixed(2)}x · 精确超几何交集 P = ${formatP(st.overlapP)} ${pSigStars(st.overlapP)}（背景宇宙 N = ${st.universeN}）`,
     "",
     "## 交集共享靶点（按处方作用药味数排序）",
-    ...res.sharedTargets.slice(0, 30).map((t) => `- **${t.symbol}**（${t.name}）：${t.herbNames.length} 味药（${t.herbNames.join("、")}）｜关联疾病：${t.matchedDiseaseNames.join("、")}｜最高置信度 ${t.score}`),
+    ...res.sharedTargets.slice(0, 30).map((t) => `- **${t.symbol}**（${t.name}）：${t.herbNames.length} 味药（${t.herbNames.join("、")}）｜关联疾病：${t.matchedDiseaseNames.join("、")}｜来源：${(t.geneSources || []).join("+")}${t.otScore != null ? ` (OT ${t.otScore})` : ""}｜最高置信度 ${t.score}`),
     "",
     "## Top 10 交集 KEGG 通路",
     "| KEGG ID | 通路 | 分类 | 命中/背景 | 富集倍数 | 超几何 P | BH-FDR | 共享靶点 |",

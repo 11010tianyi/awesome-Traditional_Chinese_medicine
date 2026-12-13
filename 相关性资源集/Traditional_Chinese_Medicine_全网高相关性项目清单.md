@@ -1,7 +1,7 @@
 # Awesome Traditional Chinese Medicine（本项目）全网高相关性项目集合
 
 > **说明**：本文档以本项目「中医药基础药物信息查询、中医药处方分析、网络药理学、知识图谱与可视化」定位为锚点，汇总高度相关的网页数据库、开源工具、处方分析项目、网络药理学流程和通用可视化/富集分析底座。  
-> **整理与核验时间**：初版整理于 2026-05-16；2026-12-12 随 **TCM Insight `v1.1.0`** 发版更新站点状态、接口核验结果与项目落地进度。已排除用户指定的 `salahalsh/NeXus`。  
+> **整理与核验时间**：初版整理于 2026-05-16；2026-12-13 随 **TCM Insight `v1.2.0`** 发版更新站点状态、接口核验结果与项目落地进度。已排除用户指定的 `salahalsh/NeXus`。  
 > **排序规则**：按 **与本项目主题的相关性得分（10 分制，高到低）** 降序排列；同分时优先「即开即用数据库/网站 → 可运行开源工具 → 论文代码/单病种流程 → 通用底座」。
 
 **相关性打分维度（综合）**
@@ -136,19 +136,19 @@
 
 ---
 
-## 与本项目工具网站（TCM Insight v1.1.0）的落地对照
+## 与本项目工具网站（TCM Insight v1.2.0）的落地对照
 
-本项目已从早期的 awesome 资源清单演进并正式发布了在线工具平台 **TCM Insight `v1.1.0`**（在线地址：https://11010tianyi.github.io/awesome-Traditional_Chinese_medicine/ ，详见 [v1.1.0 开发文档](../docs/v1.1.0-开发文档.md)、[v1.0.1 开发文档](../docs/v1.0.1-开发文档.md)、[v1.0.0 开发文档](../docs/v1.0.0-开发文档.md) 与 [使用文档](../docs/用户使用文档.md)）。各模块与上述选型基线的落地进度如下：
+本项目已从早期的 awesome 资源清单演进并正式发布了在线工具平台 **TCM Insight `v1.2.0`**（在线地址：https://11010tianyi.github.io/awesome-Traditional_Chinese_medicine/ ，详见 [v1.2.0 开发文档](../docs/v1.2.0-开发文档.md)、[v1.1.0 开发文档](../docs/v1.1.0-开发文档.md)、[v1.0.1 开发文档](../docs/v1.0.1-开发文档.md)、[v1.0.0 开发文档](../docs/v1.0.0-开发文档.md) 与 [使用文档](../docs/用户使用文档.md)）。各模块与上述选型基线的落地进度如下：
 
-| 模块 | 规划功能 | `v1.1.0` 落地状态 | 实际采用的数据/技术底座 |
+| 模块 | 规划功能 | `v1.2.0` 落地状态 | 实际采用的数据/技术底座 |
 |:---|:---|:---|:---|
-| 统一搜索 | 药材、方剂、成分、靶点、通路、疾病一框检索 | **已落地**（718 药材 / 1,715 去重成分 / 521 靶点 / 336 KEGG 通路 / 402 去重疾病） | TCMSP、SymMap v2.0、KEGG、HERB、ETCM、UniProtKB |
-| 处方分析 | 药味识别、四气五味归经、核心药对、自定义方剂 | **已落地**（含合写拆词、别名匹配、药典安全警示；关联规则/多方聚类列为后续扩展） | 《中国药典》2020、经典方书、SymMap v2.0 |
-| 疾病分析 | 多疾病输入/勾选、疾病靶点、KEGG 富集与映射网络 | **已落地（v1.1.0 新增）**（6 组临床预设 + 全库 402 疾病复选 + 3 层 `疾病→靶点→通路` 映射网 + 送入实时 GO/KEGG） | TCMSP / TTD 疾病注释、KEGG REST API、HGNC |
-| 处方-疾病对应 | 定向疾病推荐、靶点交集 Venn 图、聚焦网络 | **已落地（v1.1.0 新增）**（智能推荐/自选疾病 + Venn 图与超几何交集检验 + 4/5 列聚焦网络含 `v1.0.1` 通路↔疾病边） | 原生 SVG Venn + 共享靶点超几何模型 + KEGG |
-| 网络药理学 | ADME 筛选、置信度过滤、五级串联网络、疾病/通路富集 | **已落地**（五级串联核心子网 + 通路↔疾病共享靶点边 + 疾病特异度 Z-score + KEGG 超几何富集与自选通路 + 实时 GO/KEGG；STRING PPI 列为后续扩展） | TCMSP、SymMap v2.0、KEGG REST API、clusterProfiler / g:Profiler |
-| 可视化 | 关系网络、Venn 图、点击高亮与详情溯源、富集图、ADME 图 | **已落地**（五层串联 SVG 网络、疾病 3 层网、处方-疾病 4/5 列聚焦网与 Venn 图、点击高亮与 5 类实体精准详情） | 纯前端原生 SVG / Canvas |
-| 导出 | CSV、GraphML、JSON、Venn/网络 SVG/PNG、溯源报告 | **已落地**（全量/聚焦网络边 CSV 含 `shared_targets`、Cytoscape GraphML、JSON、Venn SVG、SVG/2x PNG、疾病/通路 CSV、Markdown 报告） | 浏览器端直接生成，兼容 Cytoscape / Gephi |
+| 统一搜索 | 药材、方剂、成分、靶点、通路、疾病一框检索 | **已落地**（718 药材 0 缺性味归经功效 / 6,738 B 档全量去重成分含 10 项 ADME / 1,313 靶点 0 缺 UniProt / 372 KEGG 通路 / 518 疾病） | TCMSP、SymMap v2.0、Open Targets、KEGG、HERB、ETCM、UniProtKB、HGNC |
+| 处方分析 | 药味识别、四气五味归经、核心药对、自定义方剂 | **已落地**（含合写拆词、别名匹配、药典安全警示与 0 未匹配经典方；关联规则/多方聚类列为后续扩展） | 《中国药典》2020、经典方书、SymMap v2.0 |
+| 疾病分析 | 多疾病输入/勾选、疾病靶点、KEGG 富集与映射网络 | **已落地**（6 组临床预设 + 全库 518 疾病复选 + 345 种 Open Targets 高置信基因预建 + 浏览器实时查任意库外疾病 + 3 层映射网） | TCMSP / TTD、Open Targets Platform GraphQL v4、KEGG、HGNC |
+| 处方-疾病对应 | 定向疾病推荐、靶点交集 Venn 图、聚焦网络 | **已落地**（智能推荐/自选/实时查 Open Targets + **Nature/Bioinformatics 科研级面积比例 Venn 图** + 4/5 列聚焦网络含 `v1.0.1` 通路↔疾病边） | 面积比例原生 SVG Venn（含 300 DPI PNG）+ 共享靶点超几何模型 + KEGG |
+| 网络药理学 | ADME 筛选、置信度过滤、五级串联网络、疾病/通路富集 | **已落地**（OB/DL/BBB/Lipinski 五原则 + 完整 10 项 ADME 表 + 五级串联核心子网 + 通路↔疾病边 + 特异度 Z-score + KEGG 超几何与自选通路 + 实时 GO/KEGG；STRING PPI 列为后续扩展） | TCMSP、SymMap v2.0、KEGG REST API、clusterProfiler / g:Profiler |
+| 可视化 | 关系网络、科研 Venn 图、点击高亮与详情溯源、富集图、完整 ADME 表 | **已落地**（五层串联 SVG 网络、疾病 3 层网、处方-疾病 4/5 列聚焦网与科研面积比例 Venn 图、点击高亮与 5 类实体精准详情） | 纯前端原生 SVG / Canvas |
+| 导出 | CSV、GraphML、JSON、Venn/网络 SVG/300DPI PNG、溯源报告 | **已落地**（全量/聚焦网络边 CSV、完整 ADME CSV、Cytoscape GraphML、JSON、科研 Venn SVG / 300 DPI PNG、网络 SVG/2x PNG、疾病/通路 CSV、Markdown 报告） | 浏览器端直接生成，兼容 Cytoscape / Gephi / Illustrator |
 
 ---
 

@@ -52,7 +52,8 @@
           <div class="panel-title">数据源对照</div>
           <a href="https://old.tcmsp-e.com/tcmsp.php" target="_blank" rel="noreferrer">TCMSP (502 药材)</a>
           <a href="http://www.symmap.org/" target="_blank" rel="noreferrer">SymMap v2.0 (698 药材)</a>
-          <a href="https://www.kegg.jp/kegg/pathway.html" target="_blank" rel="noreferrer">KEGG (336 通路)</a>
+          <a href="https://platform.opentargets.org/" target="_blank" rel="noreferrer">Open Targets (345 疾病)</a>
+          <a href="https://www.kegg.jp/kegg/pathway.html" target="_blank" rel="noreferrer">KEGG (372 通路)</a>
           <a href="http://herb.ac.cn/" target="_blank" rel="noreferrer">HERB</a>
           <a href="http://www.tcmip.cn/ETCM/" target="_blank" rel="noreferrer">ETCM</a>
         </div>
@@ -61,7 +62,7 @@
       <main class="workspace">
         <header class="topbar">
           <div>
-            <p class="eyebrow">真实来源全量同步知识库 · v1.1.0 · TCMSP &amp; SymMap v2.0 &amp; KEGG</p>
+            <p class="eyebrow">真实来源全量同步知识库 · v1.2.0 · TCMSP &amp; SymMap v2.0 &amp; Open Targets &amp; KEGG</p>
             <h2>中医药基础信息查询、处方分析和网络药理学工作台</h2>
           </div>
           <div class="run-status">
@@ -213,6 +214,16 @@
                 <option value="inflammation">炎症/免疫（类风湿关节炎·骨关节炎·炎症反应·银屑病）</option>
                 <option value="digestive">消化系统（克罗恩病·溃疡性结肠炎·消化性溃疡·腹泻）</option>
               </select>
+              <select id="diseaseGeneSource" aria-label="疾病靶点数据来源">
+                <option value="all">TCMSP + Open Targets（推荐）</option>
+                <option value="tcmsp">仅 TCMSP / TTD</option>
+              </select>
+              <select id="diseaseOtMinScore" aria-label="Open Targets 最低证据分">
+                <option value="0.25">OT 证据分 ≥ 0.25（高置信）</option>
+                <option value="0.40">OT 证据分 ≥ 0.40（极高置信）</option>
+                <option value="0.50">OT 证据分 ≥ 0.50（核心基因）</option>
+                <option value="0.15">OT 证据分 ≥ 0.15（宽覆盖）</option>
+              </select>
               <button class="ghost-button" id="toggleDiseasePickerBtn" type="button">从全库挑选疾病</button>
               <button class="primary-button" id="analyzeDiseaseBtn" type="button">
                 <span data-icon="activity"></span>
@@ -225,13 +236,17 @@
             <div class="tool-panel">
               <label for="diseaseInput">目标疾病（支持输入一个或多个中/英文疾病名）</label>
               <textarea id="diseaseInput" class="compact-textarea" spellcheck="false" placeholder="例如：支气管哮喘、慢性阻塞性肺疾病 (COPD)、咳嗽、呼吸系统疾病、肺炎链球菌感染"></textarea>
+              <div class="ot-live-row">
+                <input id="otLiveDiseaseQuery" type="text" placeholder="库里没有的罕见/细分疾病？输入英文名实时检索 Open Targets（如 sepsis, atopic eczema）" />
+                <button class="ghost-button small-btn" id="otLiveDiseaseBtn" type="button">实时查 Open Targets</button>
+              </div>
               <div class="hint-row">
-                <span>支持中文逗号、顿号、分号、换行分隔；支持中/英文精确及模糊匹配，也可点击上方「从全库挑选疾病」勾选。</span>
+                <span>支持中文逗号、顿号、分号、换行分隔；支持中/英文精确及模糊匹配，也可点击上方「从全库挑选疾病」勾选或实时检索 Open Targets。</span>
               </div>
               <div class="chip-row" id="matchedDiseases"></div>
               <div id="diseasePickerBox" class="pathway-picker is-hidden">
                 <div class="pathway-picker-head">
-                  <strong>从全库 402 种真实疾病中勾选</strong>
+                  <strong>从全库 518 种真实疾病中勾选（345 种已接入 Open Targets 高置信人类基因）</strong>
                   <input id="diseasePickerSearch" class="pathway-picker-search" type="search" placeholder="搜索中文或英文疾病名（如：肺、哮喘、心、糖、失眠）" />
                 </div>
                 <div id="diseasePickerGrid" class="pathway-picker-grid"></div>
@@ -296,6 +311,16 @@
             <div class="control-row network-controls">
               <button class="ghost-button" id="fdAutoMatchBtn" type="button">按当前处方自动推荐疾病</button>
               <button class="ghost-button" id="fdTogglePickerBtn" type="button">从全库自选疾病</button>
+              <select id="fdGeneSource" aria-label="处方-疾病靶点来源">
+                <option value="all">TCMSP + Open Targets（推荐）</option>
+                <option value="tcmsp">仅 TCMSP / TTD</option>
+              </select>
+              <select id="fdOtMinScore" aria-label="Open Targets 最低证据分">
+                <option value="0.25">OT ≥ 0.25（高置信）</option>
+                <option value="0.40">OT ≥ 0.40（极高置信）</option>
+                <option value="0.50">OT ≥ 0.50（核心）</option>
+                <option value="0.15">OT ≥ 0.15（宽覆盖）</option>
+              </select>
               <select id="fdLayoutSelect" aria-label="处方-疾病聚焦网络列数">
                 <option value="4col">4 列聚焦（处方→共享靶点→通路→疾病）</option>
                 <option value="5col">5 列完整（处方→成分→共享靶点→通路→疾病）</option>
@@ -317,10 +342,14 @@
               <span class="hint-row inline-hint" id="fdAutoReason"></span>
             </div>
             <textarea id="fdDiseaseInput" class="compact-textarea short-textarea" spellcheck="false" placeholder="默认随当前处方主治自动推荐，也可直接输入或点击上方「从全库自选疾病」自由勾选"></textarea>
+            <div class="ot-live-row">
+              <input id="fdOtLiveQuery" type="text" placeholder="想对比库外任意细分疾病？输入英文病名实时拉取 Open Targets 靶点并纳入 Venn 与聚焦网络（如 idiopathic pulmonary fibrosis）" />
+              <button class="ghost-button small-btn" id="fdOtLiveBtn" type="button">实时查 Open Targets 并加入</button>
+            </div>
             <div class="chip-row" id="fdMatchedDiseases"></div>
             <div id="fdDiseasePickerBox" class="pathway-picker is-hidden">
               <div class="pathway-picker-head">
-                <strong>从全库 402 种真实疾病中手动勾选目标疾病（实时联动 Venn 图与聚焦网络）</strong>
+                <strong>从全库 518 种真实疾病中手动勾选目标疾病（实时联动 Venn 图与聚焦网络）</strong>
                 <input id="fdDiseasePickerSearch" class="pathway-picker-search" type="search" placeholder="搜索中文或英文疾病名" />
               </div>
               <div id="fdDiseasePickerGrid" class="pathway-picker-grid"></div>
@@ -328,10 +357,16 @@
           </div>
 
           <div class="split-grid">
-            <div class="tool-panel">
-              <div class="panel-title">处方靶点 ∩ 疾病靶点 Venn 图</div>
+            <div class="tool-panel venn-panel">
+              <div class="panel-header-inline">
+                <div class="panel-title">处方靶点 ∩ 疾病靶点 科研级 Venn 图</div>
+                <div class="control-row">
+                  <button class="ghost-button small-btn" id="exportFdVennSvgTop" type="button">SVG 矢量</button>
+                  <button class="ghost-button small-btn" id="exportFdVennPngTop" type="button">300DPI PNG</button>
+                </div>
+              </div>
               <div class="venn-wrap">
-                <svg id="fdVennSvg" viewBox="0 0 520 270" role="img" aria-label="处方与目标疾病靶点交集韦恩图"></svg>
+                <svg id="fdVennSvg" viewBox="0 0 640 370" role="img" aria-label="处方与目标疾病靶点交集科研韦恩图"></svg>
               </div>
               <div class="venn-stats-grid" id="fdVennStats"></div>
             </div>
@@ -382,6 +417,7 @@
             </div>
             <div class="control-row">
               <button class="ghost-button small-btn" id="exportFdVennSvg" type="button">导出 Venn SVG</button>
+              <button class="ghost-button small-btn" id="exportFdVennPng" type="button">导出 Venn 300DPI PNG</button>
               <button class="ghost-button small-btn" id="exportFdSvg" type="button">聚焦网络 SVG</button>
               <button class="ghost-button small-btn" id="exportFdPng" type="button">聚焦网络 PNG</button>
               <button class="ghost-button small-btn" id="exportFdGraphml" type="button">聚焦 GraphML</button>
@@ -410,6 +446,14 @@
               <label class="filter-chip checkbox-chip" title="保留药典指标成分（即使其 OB/DL 低于筛选阈值）">
                 <input id="keepMarkersCheck" type="checkbox" checked />
                 <span>保留药典指标成分</span>
+              </label>
+              <label class="filter-chip checkbox-chip" title="仅保留血脑屏障通透性 BBB ≥ -0.30 的可透脑成分（适合安神/脑病/情志类处方）">
+                <input id="onlyBbbCheck" type="checkbox" />
+                <span>仅透血脑屏障 (BBB ≥ -0.3)</span>
+              </label>
+              <label class="filter-chip checkbox-chip" title="仅保留符合 Lipinski 五原则（MW ≤ 500、AlogP ≤ 5、Hdon ≤ 5、Hacc ≤ 10，至多允许 1 项违例）的类药分子">
+                <input id="onlyLipinskiCheck" type="checkbox" />
+                <span>符合 Lipinski 五原则</span>
               </label>
               <label class="filter-chip" title="95 表示实验验证靶点，70–92 为 TCMSP SVM/RF 预测置信度">
                 <span>靶点置信度 ≥</span>
